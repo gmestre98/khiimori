@@ -7,10 +7,12 @@ import {
   uploadPhoto,
   type Photo,
 } from '../lib/api'
-import { enqueue } from '../lib/mutationQueue'
-import { useIsOnline } from '../lib/useIsOnline'
+import { enqueue, getAll, remove } from '../lib/mutationQueue'
+import { QUEUED_EVENT, UPLOAD_TIMEOUT_MS, isNetworkFailure, withTimeout } from '../lib/offlineWrite'
+import { SYNCED_EVENT } from '../lib/replayQueue'
 import { useFocusTrap } from '../components/ui/useFocusTrap'
-import { writeCache } from '../lib/resourceCache'
+import { readCache, writeCache } from '../lib/resourceCache'
+import { pendingPhotos } from './journalQueue'
 import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
 
@@ -112,7 +114,7 @@ interface UploadItem {
   id: string // client-generated temporary id
   file: File
   caption: string
-  progress: 'uploading' | 'queued' | 'done' | 'error'
+  progress: 'uploading' | 'error'
   errorMsg?: string
 }
 
@@ -133,9 +135,12 @@ export function PhotoGrid({
   onPhotoChange,
   readOnly = false,
 }: PhotoGridProps) {
-  const online = useIsOnline()
   const [photos, setPhotos] = useState<Photo[]>([])
   const [uploads, setUploads] = useState<UploadItem[]>([])
+  // waiting: photos kept on the phone until the connection works, shown from
+  // the offline queue itself so they're still there after a refresh.
+  const [waiting, setWaiting] = useState<{ id: string; url: string }[]>([])
+  const [reloadKey, setReloadKey] = useState(0)
   const [lightbox, setLightbox] = useState<Photo | null>(null)
   const [capError, setCapError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -145,10 +150,15 @@ export function PhotoGrid({
   // day's fetch resolves. A ref, not state — it only guards an effect.
   const loadedRef = useRef(false)
 
-  // Load photos when dayId changes.
+  // Load photos when dayId changes (and after queued uploads sync): the phone's
+  // copy first, so the grid isn't empty offline, then the server's.
   useEffect(() => {
     const controller = new AbortController()
+    let done = false
     loadedRef.current = false
+    void readCache<Photo[]>(cacheKeys.photos(tripId, dayId)).then((cached) => {
+      if (!done && cached && !loadedRef.current) setPhotos(cached.data)
+    })
     listPhotos(tripId, dayId, controller.signal)
       .then((ps) => {
         loadedRef.current = true
@@ -157,10 +167,35 @@ export function PhotoGrid({
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return
         if (err instanceof UnauthorizedError) return
-        // silently ignore other load errors — the grid just stays empty
+        // other load errors: keep the phone's copy on screen
       })
-    return () => controller.abort()
-  }, [tripId, dayId])
+    return () => {
+      done = true
+      controller.abort()
+    }
+  }, [tripId, dayId, reloadKey])
+
+  // Photos waiting in the offline queue, as thumbnails from the files themselves.
+  useEffect(() => {
+    let done = false
+    let urls: string[] = []
+    void pendingPhotos(tripId, dayId).then((list) => {
+      if (done) return
+      urls = list.map((p) => URL.createObjectURL(p.file))
+      setWaiting(list.map((p, i) => ({ id: p.id, url: urls[i] })))
+    })
+    return () => {
+      done = true
+      urls.forEach((u) => URL.revokeObjectURL(u))
+    }
+  }, [tripId, dayId, reloadKey])
+
+  // When queued uploads go through, show them as real photos.
+  useEffect(() => {
+    const onSynced = () => setReloadKey((k) => k + 1)
+    window.addEventListener(SYNCED_EVENT, onSynced)
+    return () => window.removeEventListener(SYNCED_EVENT, onSynced)
+  }, [])
 
   // Write the list through to the on-device cache on every change (load, upload,
   // delete) so a collapsed DayDiary row can show a photo count without a request.
@@ -189,16 +224,33 @@ export function PhotoGrid({
         // The replay queue is sequential and sorted by seq, so the entry is
         // guaranteed to exist on the server before the photo upload replays.
         if (onBeforeUpload) await onBeforeUpload()
-        if (!online) {
-          // Offline: queue the binary upload; File is structured-cloneable so
-          // it persists in IndexedDB and replays when connectivity returns.
+        // keepOnPhone queues the file (a File persists in IndexedDB) to upload
+        // when the connection works, and shows it straight away.
+        const keepOnPhone = async () => {
           await enqueue('uploadPhoto', { tripId, dayId, file })
-          setUploads((prev) =>
-            prev.map((u) => (u.id === uploadId ? { ...u, progress: 'queued' } : u)),
-          )
+          window.dispatchEvent(new CustomEvent(QUEUED_EVENT))
+          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+          setReloadKey((k) => k + 1)
+        }
+        const queueBusy = await getAll().then(
+          (all) => all.length > 0,
+          () => false,
+        )
+        if (!navigator.onLine || queueBusy) {
+          await keepOnPhone()
           continue
         }
-        const photo = await uploadPhoto(tripId, dayId, file)
+        let photo: Photo
+        try {
+          photo = await withTimeout(uploadPhoto(tripId, dayId, file), UPLOAD_TIMEOUT_MS)
+        } catch (err) {
+          // Plane or hotel wifi: online on paper, nothing gets through.
+          if (isNetworkFailure(err)) {
+            await keepOnPhone()
+            continue
+          }
+          throw err
+        }
         setPhotos((prev) => [...prev, photo])
         setUploads((prev) => prev.filter((u) => u.id !== uploadId))
         onPhotoChange?.()
@@ -229,7 +281,12 @@ export function PhotoGrid({
     }
   }
 
-  const hasContent = photos.length > 0 || uploads.length > 0
+  async function removeWaiting(id: string) {
+    await remove(id)
+    setReloadKey((k) => k + 1)
+  }
+
+  const hasContent = photos.length > 0 || uploads.length > 0 || waiting.length > 0
 
   return (
     <div className="photo-grid-section">
@@ -250,16 +307,27 @@ export function PhotoGrid({
               readOnly={readOnly}
             />
           ))}
+          {waiting.map((w) => (
+            <div key={w.id} className="photo-thumb photo-thumb--waiting">
+              <img src={w.url} alt="" className="photo-thumb-img photo-thumb-img--loaded" />
+              <span className="photo-waiting-badge">Waiting to upload</span>
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="photo-thumb-delete"
+                  aria-label="Remove photo waiting to upload"
+                  onClick={() => void removeWaiting(w.id)}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          ))}
           {uploads.map((u) => (
             <div key={u.id} className="photo-thumb photo-thumb--uploading">
               <div className="photo-thumb-progress">
                 {u.progress === 'uploading' && (
                   <span className="photo-upload-spinner" aria-label="Uploading…" />
-                )}
-                {u.progress === 'queued' && (
-                  <span className="photo-upload-queued" aria-live="polite">
-                    Queued
-                  </span>
                 )}
                 {u.progress === 'error' && (
                   <span className="photo-upload-error" aria-live="polite">

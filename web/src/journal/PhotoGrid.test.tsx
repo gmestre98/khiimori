@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { PhotoGrid } from './PhotoGrid'
 import * as api from '../lib/api'
 import type { Photo } from '../lib/api'
+import { readCache } from '../lib/resourceCache'
 
 vi.mock('../lib/api', async (importOriginal) => {
   const orig = await importOriginal<typeof api>()
@@ -10,7 +11,10 @@ vi.mock('../lib/api', async (importOriginal) => {
 })
 
 // resourceCache writes through to IndexedDB, which jsdom lacks — stub it out.
-vi.mock('../lib/resourceCache', () => ({ writeCache: vi.fn() }))
+vi.mock('../lib/resourceCache', () => ({
+  writeCache: vi.fn(),
+  readCache: vi.fn().mockResolvedValue(null),
+}))
 vi.mock('../lib/useIsOnline', () => ({ useIsOnline: () => true }))
 
 function makePhoto(overrides: Partial<Photo> = {}): Photo {
@@ -33,6 +37,7 @@ afterEach(() => {
 })
 
 beforeEach(() => {
+  vi.mocked(readCache).mockResolvedValue(null)
   vi.mocked(api.listPhotos).mockResolvedValue([makePhoto()])
 })
 
