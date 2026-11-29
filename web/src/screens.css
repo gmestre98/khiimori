@@ -3486,3 +3486,32 @@ button.bk-chip {
 .details-panel .details-body > * {
   flex-shrink: 0;
 }
+
+/* Journal photos kept on the phone until the connection works. */
+.photo-thumb--waiting {
+  position: relative;
+  overflow: hidden;
+}
+.photo-thumb--waiting .photo-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.75;
+}
+.photo-waiting-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(22, 32, 42, 0.78);
+  color: #fff;
+  font-size: 11px;
+  line-height: 14px;
+}
+.journal-offline-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}

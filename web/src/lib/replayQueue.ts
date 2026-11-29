@@ -16,9 +16,10 @@
 // and add its own handler entries here without changing the replay loop.
 
 import * as api from './api'
+import { mergeBodies } from '../journal/journalQueue'
 import { getAll, remove, type QueuedMutation } from './mutationQueue'
 import { resolveConflicts } from './conflictResolution'
-import { withTimeout, WRITE_TIMEOUT_MS } from './offlineWrite'
+import { UPLOAD_TIMEOUT_MS, withTimeout, WRITE_TIMEOUT_MS } from './offlineWrite'
 
 // ReplayResult summarises what happened to a single queued mutation during replay.
 export type ReplayOutcome = 'success' | 'permanent_failure' | 'transient_failure'
@@ -142,6 +143,9 @@ interface UpsertJournalEntryPayload {
   tripId: string
   dayId: string
   input: api.JournalEntryInput
+  // merge: written without the day's saved text on the phone, so keep what the
+  // server has and add this after it.
+  merge?: boolean
 }
 
 // Packing and to-do payload shapes. Updates are partial patches, so they are
@@ -298,8 +302,17 @@ async function dispatch(m: QueuedMutation): Promise<void> {
       return
     }
     case 'upsertJournalEntry': {
-      const { tripId, dayId, input } = p as unknown as UpsertJournalEntryPayload
-      await api.upsertJournalEntry(tripId, dayId, input)
+      const { tripId, dayId, input, merge } = p as unknown as UpsertJournalEntryPayload
+      let body = input.body
+      if (merge) {
+        try {
+          const server = await api.fetchJournalEntry(tripId, dayId)
+          body = mergeBodies(server.body ?? '', body ?? '')
+        } catch (err) {
+          if (!(err instanceof api.JournalEntryNotFoundError)) throw err
+        }
+      }
+      await api.upsertJournalEntry(tripId, dayId, { ...input, body })
       return
     }
     case 'uploadPhoto': {
@@ -386,7 +399,12 @@ async function replayOnce(): Promise<ReplayResult[]> {
     try {
       // A hanging request (bad wifi) must not block this and every later
       // replay; a timeout is a transient failure, retried next time.
-      await withTimeout(dispatch(m), WRITE_TIMEOUT_MS)
+      // A photo is megabytes, not a few hundred bytes: give it time on a slow
+      // link instead of timing out and retrying the same upload forever.
+      await withTimeout(
+        dispatch(m),
+        m.kind === 'uploadPhoto' ? UPLOAD_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+      )
       outcome = 'success'
     } catch (err) {
       error = err

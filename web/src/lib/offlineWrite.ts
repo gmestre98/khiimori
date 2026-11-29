@@ -19,6 +19,8 @@ import {
 import { enqueue, getAll, type MutationKind } from './mutationQueue'
 
 export const WRITE_TIMEOUT_MS = 15000
+// UPLOAD_TIMEOUT_MS bounds a photo upload, which is far bigger than a write.
+export const UPLOAD_TIMEOUT_MS = 180000
 
 // QUEUED_EVENT is dispatched on window when a write was queued, so the sync
 // status can say so and start retrying.
