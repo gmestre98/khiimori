@@ -109,7 +109,7 @@ test('offline plan + journal edits sync on reconnect with no loss or duplication
   await test.step('make a journal edit while offline (queued locally)', async () => {
     await journal.getByLabel('Journal entry').fill(journalText)
     // The save status confirms the write was queued offline (not saved online).
-    await expect(journal.getByText('Queued — will sync when online')).toBeVisible({
+    await expect(journal.getByText('Saved on this phone — syncs when you’re online')).toBeVisible({
       timeout: 20_000,
     })
   })
