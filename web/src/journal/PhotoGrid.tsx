@@ -25,23 +25,70 @@ export function PhotoLightbox({
   onClose,
   onDelete,
   confirmFirst = false,
+  photos,
+  onNavigate,
 }: {
   photo: Photo
   onClose: () => void
   onDelete?: () => void
   confirmFirst?: boolean
+  // photos + onNavigate let the viewer move to the previous/next photo: swipe
+  // left/right, the arrow keys, or the ‹ › buttons (shown where there's a mouse).
+  photos?: Photo[]
+  onNavigate?: (photo: Photo) => void
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(true, dialogRef)
   const [confirming, setConfirming] = useState(confirmFirst)
+  const [dragX, setDragX] = useState(0)
+  const drag = useRef<{ x: number; y: number; t: number; horizontal: boolean | null } | null>(null)
+
+  const index = photos && onNavigate ? photos.findIndex((p) => p.id === photo.id) : -1
+  const prev = index > 0 ? photos![index - 1] : null
+  const next = index >= 0 && index < photos!.length - 1 ? photos![index + 1] : null
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
+      else if (e.key === 'ArrowLeft' && prev) onNavigate?.(prev)
+      else if (e.key === 'ArrowRight' && next) onNavigate?.(next)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  }, [onClose, onNavigate, prev, next])
+
+  // Warm the neighbours so a swipe shows the next photo at once.
+  useEffect(() => {
+    for (const p of [prev, next]) if (p) new Image().src = p.storage_url
+  }, [prev, next])
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (index < 0 || (e.pointerType === 'mouse' && e.button !== 0)) return
+    drag.current = { x: e.clientX, y: e.clientY, t: Date.now(), horizontal: null }
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    const d = drag.current
+    if (!d) return
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (d.horizontal === null && Math.hypot(dx, dy) > 8) d.horizontal = Math.abs(dx) > Math.abs(dy)
+    if (!d.horizontal) return
+    // Resist at the ends, where there's nothing to move to.
+    setDragX((dx > 0 && !prev) || (dx < 0 && !next) ? dx / 4 : dx)
+  }
+  function onPointerUp(e: React.PointerEvent) {
+    const d = drag.current
+    drag.current = null
+    if (!d || !d.horizontal) {
+      setDragX(0)
+      return
+    }
+    const dx = e.clientX - d.x
+    const fast = Math.abs(dx) > 30 && Date.now() - d.t < 250
+    if ((dx < -60 || (fast && dx < 0)) && next) onNavigate?.(next)
+    else if ((dx > 60 || (fast && dx > 0)) && prev) onNavigate?.(prev)
+    else setDragX(0)
+  }
 
   return (
     <div
@@ -58,19 +105,59 @@ export function PhotoLightbox({
         aria-modal="true"
         aria-label={photo.caption ? `Photo: ${photo.caption}` : 'Photo'}
       >
-        <button
-          type="button"
-          className="photo-lightbox-close"
-          aria-label="Close photo"
-          onClick={onClose}
+        <div className="photo-lightbox-top">
+          {index >= 0 && photos!.length > 1 && (
+            <span className="photo-lightbox-count">
+              {index + 1} / {photos!.length}
+            </span>
+          )}
+          <button
+            type="button"
+            className="photo-lightbox-close"
+            aria-label="Close photo"
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
+        <div
+          className="photo-lightbox-stage"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => {
+            drag.current = null
+            setDragX(0)
+          }}
         >
-          ✕
-        </button>
-        <img
-          src={photo.storage_url}
-          alt={photo.caption || 'Photo'}
-          className="photo-lightbox-img"
-        />
+          {prev && (
+            <button
+              type="button"
+              className="photo-lightbox-nav photo-lightbox-nav--prev"
+              aria-label="Previous photo"
+              onClick={() => onNavigate?.(prev)}
+            >
+              ‹
+            </button>
+          )}
+          <img
+            src={photo.storage_url}
+            alt={photo.caption || 'Photo'}
+            className="photo-lightbox-img"
+            draggable={false}
+            style={dragX ? { transform: `translateX(${dragX}px)`, transition: 'none' } : undefined}
+          />
+          {next && (
+            <button
+              type="button"
+              className="photo-lightbox-nav photo-lightbox-nav--next"
+              aria-label="Next photo"
+              onClick={() => onNavigate?.(next)}
+            >
+              ›
+            </button>
+          )}
+        </div>
         {photo.caption && <p className="photo-lightbox-caption">{photo.caption}</p>}
         {onDelete &&
           (confirming ? (
@@ -420,6 +507,8 @@ export function PhotoGrid({
           key={`${lightbox.photo.id}-${lightbox.confirm}`}
           photo={lightbox.photo}
           confirmFirst={lightbox.confirm}
+          photos={shown}
+          onNavigate={(p) => setLightbox({ photo: p, confirm: false })}
           onClose={() => setLightbox(null)}
           onDelete={readOnly ? undefined : () => void handleDelete(lightbox.photo)}
         />
