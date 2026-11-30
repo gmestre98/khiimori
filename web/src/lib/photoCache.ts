@@ -35,6 +35,19 @@ export function tripIdOfKey(key: string): string | null {
   return m ? m[1] : null
 }
 
+// isPhotoCached reports whether the phone has this photo stored.
+export async function isPhotoCached(url: string): Promise<boolean> {
+  const api = cacheApi()
+  const key = photoCacheKey(url)
+  if (!api || !key) return false
+  try {
+    const cache = await api.open(PHOTO_CACHE)
+    return !!(await cache.match(key, { ignoreVary: true }))
+  } catch {
+    return false
+  }
+}
+
 // rememberPhoto stores a photo's bytes (e.g. the file just uploaded) under its
 // URL's key. Best-effort: never throws.
 export async function rememberPhoto(url: string, blob: Blob): Promise<void> {
