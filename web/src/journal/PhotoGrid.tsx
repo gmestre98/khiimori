@@ -2,25 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import {
   PhotoCapExceededError,
   UnauthorizedError,
-  deletePhoto,
   listPhotos,
   uploadPhoto,
   type Photo,
 } from '../lib/api'
 import { enqueue, getAll, remove } from '../lib/mutationQueue'
-import {
-  QUEUED_EVENT,
-  UPLOAD_TIMEOUT_MS,
-  WRITE_TIMEOUT_MS,
-  isNetworkFailure,
-  withTimeout,
-} from '../lib/offlineWrite'
+import { QUEUED_EVENT, UPLOAD_TIMEOUT_MS, isNetworkFailure, withTimeout } from '../lib/offlineWrite'
 import { SYNCED_EVENT } from '../lib/replayQueue'
 import { useFocusTrap } from '../components/ui/useFocusTrap'
 import { readCache, writeCache } from '../lib/resourceCache'
 import { pendingPhotoDeletes, pendingPhotos } from './journalQueue'
 import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
+import { deletePhotoOrQueue } from './photoDelete'
 
 // PhotoLightbox renders a single photo full-screen with caption. Exported so the
 // trip Journal subtab's travelogue can reuse the same viewer for its thumbnails.
@@ -329,27 +323,11 @@ export function PhotoGrid({
     setLightbox(null)
     setCapError(null)
     setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
-    const keepOnPhone = async () => {
-      await enqueue('deletePhoto', { tripId, dayId, photoId: photo.id })
-      window.dispatchEvent(new CustomEvent(QUEUED_EVENT))
-      setReloadKey((k) => k + 1)
-    }
-    const queueBusy = await getAll().then(
-      (all) => all.length > 0,
-      () => false,
-    )
     try {
-      if (!navigator.onLine || queueBusy) {
-        await keepOnPhone()
-        return
-      }
-      await withTimeout(deletePhoto(tripId, dayId, photo.id), WRITE_TIMEOUT_MS)
-      onPhotoChange?.()
-    } catch (err) {
-      if (isNetworkFailure(err)) {
-        await keepOnPhone()
-        return
-      }
+      const result = await deletePhotoOrQueue(tripId, dayId, photo.id)
+      if (result === 'queued') setReloadKey((k) => k + 1)
+      else onPhotoChange?.()
+    } catch {
       setPhotos((prev) => [...prev, photo])
       setCapError('Couldn’t delete the photo. Try again.')
     }

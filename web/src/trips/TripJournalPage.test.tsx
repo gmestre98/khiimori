@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
+import { IDBFactory } from 'fake-indexeddb'
 import { TripJournalPage } from './TripJournalPage'
 import * as api from '../lib/api'
 import type { Day, Trip } from '../lib/api'
+import { _resetForTesting, clearQueue, getAll } from '../lib/mutationQueue'
 
 const trip: Trip = {
   id: 'trip-1',
@@ -24,7 +26,13 @@ const trip: Trip = {
 vi.mock('./useTripShell', () => ({ useTripShell: () => ({ trip }) }))
 vi.mock('../lib/api', async (importOriginal) => {
   const orig = await importOriginal<typeof api>()
-  return { ...orig, fetchDay: vi.fn(), fetchJournalEntry: vi.fn(), listPhotos: vi.fn() }
+  return {
+    ...orig,
+    fetchDay: vi.fn(),
+    fetchJournalEntry: vi.fn(),
+    listPhotos: vi.fn(),
+    deletePhoto: vi.fn(),
+  }
 })
 
 function makeDay(date: string, index: number): Day {
@@ -51,7 +59,9 @@ function makeDay(date: string, index: number): Day {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  globalThis.indexedDB = new IDBFactory()
+  await _resetForTesting()
   vi.mocked(api.fetchDay).mockImplementation(async (_t, date) =>
     makeDay(date, date === '2026-06-01' ? 0 : 1),
   )
@@ -68,7 +78,10 @@ beforeEach(() => {
   })
   vi.mocked(api.listPhotos).mockResolvedValue([])
 })
-afterEach(cleanup)
+afterEach(async () => {
+  cleanup()
+  await clearQueue()
+})
 
 describe('TripJournalPage', () => {
   it('shows written days in a strip and the travelogue entries', async () => {
@@ -99,5 +112,72 @@ describe('TripJournalPage', () => {
     await user.click(screen.getByRole('button', { name: 'Photos' }))
     expect(screen.getByRole('button', { name: 'Photos' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText(/No photos yet/)).toBeInTheDocument()
+  })
+
+  it('deletes a photo from the Photos view, asking first', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPhotos).mockImplementation(async (_t, dayId) =>
+      dayId === 'day-0'
+        ? [
+            {
+              id: 'ph1',
+              journal_entry_id: 'e',
+              storage_url: 'https://x/a.jpg',
+              thumbnail_url: 'https://x/a_t.jpg',
+              caption: 'Ferry',
+              size_bytes: 1,
+              created_at: '',
+            },
+          ]
+        : [],
+    )
+    vi.mocked(api.deletePhoto).mockResolvedValue(undefined)
+    render(
+      <MemoryRouter>
+        <TripJournalPage />
+      </MemoryRouter>,
+    )
+    await screen.findByText('1 of 2 days written')
+    await user.click(screen.getByRole('button', { name: 'Photos' }))
+    await user.click(screen.getByRole('button', { name: 'Photo: Ferry' }))
+    await user.click(screen.getByRole('button', { name: 'Delete photo' }))
+    expect(api.deletePhoto).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(api.deletePhoto).toHaveBeenCalledWith('trip-1', 'day-0', 'ph1')
+    expect(await screen.findByText(/No photos yet/)).toBeInTheDocument()
+  })
+
+  it('keeps a delete on the phone when offline', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPhotos).mockImplementation(async (_t, dayId) =>
+      dayId === 'day-0'
+        ? [
+            {
+              id: 'ph1',
+              journal_entry_id: 'e',
+              storage_url: 'https://x/a.jpg',
+              thumbnail_url: '',
+              caption: 'Ferry',
+              size_bytes: 1,
+              created_at: '',
+            },
+          ]
+        : [],
+    )
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    render(
+      <MemoryRouter>
+        <TripJournalPage />
+      </MemoryRouter>,
+    )
+    await screen.findByText('1 of 2 days written')
+    await user.click(screen.getByRole('button', { name: 'Photos' }))
+    await user.click(screen.getByRole('button', { name: 'Photo: Ferry' }))
+    await user.click(screen.getByRole('button', { name: 'Delete photo' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/No photos yet/)).toBeInTheDocument()
+    const queued = await getAll()
+    expect(queued.map((m) => m.kind)).toEqual(['deletePhoto'])
+    online.mockRestore()
   })
 })
