@@ -38,7 +38,7 @@ import {
 } from './api'
 import { cacheKeys } from './cacheKeys'
 import { writeCache } from './resourceCache'
-import { prunePhotos, warmPhotos } from './photoCache'
+import { prunePhotos, setKeptTrips, warmPhotos } from './photoCache'
 import { collectLocations } from '../trips/locatedItems'
 import { warmDayRoute } from './dayRouteCache'
 import { warmRegionPlaces } from './regionPlaces'
@@ -159,11 +159,16 @@ async function prewarmTrip(
 // authenticated; it self-limits to a single run per session and returns
 // immediately (doing its work in the background) when it should skip. Never throws.
 export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<void> {
-  if (hasRun || shouldSkip()) return
+  if (hasRun || (typeof navigator !== 'undefined' && navigator.onLine === false)) return
   hasRun = true
   try {
     const trips = await fetchTrips(signal)
     const currentIds = new Set(trips.current.map((t) => t.id))
+    // Always record the current trip, even on a connection too slow or
+    // data-saving for the big download below: the service worker then keeps
+    // each of its photos as it's viewed.
+    await setKeptTrips([...currentIds])
+    if (shouldSkip()) return
     const points: LatLng[] = []
     // The current trip goes first — its data, then its journal photos (images,
     // not just their lists; see photoCache) — so what's needed on the road is

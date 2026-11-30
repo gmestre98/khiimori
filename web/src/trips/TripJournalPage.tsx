@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { DaySummary } from './travelogue'
+import { isPhotoCached } from '../lib/photoCache'
 import { Link } from 'react-router-dom'
 import { localToday } from '../lib/format'
 import { Icon } from '../components/ui/Icon'
@@ -10,10 +12,43 @@ import { useTripShell } from './useTripShell'
 // TripJournalPage is the trip's Journal tab (/trips/:id/journal): the
 // travelogue as Days or Photos, with a strip showing which days have been
 // written and a shortcut into today's (or day 1's) journal.
+// useSavedPhotos counts how many of the trip's photos (thumbnail and full
+// photo) are stored on this phone, re-checking while the page is open so the
+// count climbs as the background download runs. null until first counted.
+function useSavedPhotos(summaries: DaySummary[] | null, enabled: boolean) {
+  const [saved, setSaved] = useState<{ saved: number; total: number } | null>(null)
+  useEffect(() => {
+    if (!enabled || !summaries) return
+    const photos = summaries.flatMap((s) => s.photos)
+    if (photos.length === 0) return
+    let alive = true
+    const count = async () => {
+      const flags = await Promise.all(
+        photos.map(async (p) => {
+          const [full, thumb] = await Promise.all([
+            isPhotoCached(p.storage_url),
+            p.thumbnail_url ? isPhotoCached(p.thumbnail_url) : Promise.resolve(true),
+          ])
+          return full && thumb
+        }),
+      )
+      if (alive) setSaved({ saved: flags.filter(Boolean).length, total: photos.length })
+    }
+    void count()
+    const timer = window.setInterval(() => void count(), 10_000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [summaries, enabled])
+  return saved
+}
+
 export function TripJournalPage() {
   const { trip } = useTripShell()
   const [view, setView] = useState<'days' | 'photos'>('days')
   const { summaries, error } = useTravelogue(trip)
+  const savedPhotos = useSavedPhotos(summaries, trip.is_current)
 
   const today = localToday()
   const target =
@@ -82,6 +117,13 @@ export function TripJournalPage() {
             </span>
             <span>Starts {startLabel}</span>
           </div>
+          {savedPhotos && (
+            <p className="journal-saved-photos">
+              {savedPhotos.saved === savedPhotos.total
+                ? `All ${savedPhotos.total} photos saved on this phone`
+                : `${savedPhotos.saved} of ${savedPhotos.total} photos saved on this phone`}
+            </p>
+          )}
         </div>
       )}
 

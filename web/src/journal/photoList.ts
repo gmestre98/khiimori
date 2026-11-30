@@ -78,3 +78,8 @@ export async function reconcilePhotos(
   const unchanged = merged.length === onPhone.length && merged.every((p, i) => p === onPhone[i])
   return unchanged ? onPhone : merged
 }
+
+// shownLists keeps each day's photo list (keyed `tripId/dayId`) for this app
+// session, so reopening a day draws its photos at once — same objects, same
+// links, nothing reloads.
+export const shownLists = new Map<string, Photo[]>()

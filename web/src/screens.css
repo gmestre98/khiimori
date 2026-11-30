@@ -3834,3 +3834,9 @@ button.bk-chip {
 .photo-lightbox-img--loading {
   opacity: 0;
 }
+
+.journal-saved-photos {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}

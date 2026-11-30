@@ -93,6 +93,9 @@ const COVER_PATH_RE = /\/trips\/[^/]+\/cover\/[0-9a-f]{12}$/
 // Not versioned with the app; the app prunes it to the current trip.
 const PHOTO_CACHE = 'khiimori-photos'
 const PHOTO_HOST = 'storage.googleapis.com'
+// KEPT_TRIPS_KEY (in PHOTO_CACHE) lists the trips whose photos are kept; the
+// app writes it (photoCache.ts setKeptTrips, which must match).
+const KEPT_TRIPS_KEY = 'https://khiimori.app/kept-photo-trips'
 
 // MAX_TILE_ENTRIES caps how many tiles we keep so opportunistic caching (tiles
 // fetched as the user pans while online) plus pre-fetch can't grow without
@@ -299,8 +302,16 @@ async function photoFromCache(request, url) {
   const trip = /\/trips\/([^/]+)\/[^/]+$/.exec(url.pathname)
   let keepTrip = false
   if (trip) {
-    const marker = `/trips/${trip[1]}/`
-    keepTrip = (await cache.keys()).some((r) => r.url.includes(marker))
+    try {
+      const listed = await cache.match(KEPT_TRIPS_KEY)
+      if (listed) keepTrip = (await listed.json()).includes(trip[1])
+    } catch {
+      // unreadable list — fall back to whether this trip already has photos kept
+    }
+    if (!keepTrip) {
+      const marker = `/trips/${trip[1]}/`
+      keepTrip = (await cache.keys()).some((r) => r.url.includes(marker))
+    }
   }
   if (keepTrip) {
     try {
