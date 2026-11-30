@@ -1306,6 +1306,8 @@ export async function deletePhoto(tripId: string, dayId: string, photoId: string
     method: 'DELETE',
   })
   if (res.status === 401) throw new UnauthorizedError()
+  // Already gone (e.g. a queued delete replayed twice): that's what we wanted.
+  if (res.status === 404) return
   if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
 }
 

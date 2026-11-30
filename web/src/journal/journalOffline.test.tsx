@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { IDBFactory } from 'fake-indexeddb'
 import * as api from '../lib/api'
@@ -20,6 +20,7 @@ vi.mock('../lib/api', async (orig) => {
     upsertJournalEntry: vi.fn(),
     listPhotos: vi.fn(),
     uploadPhoto: vi.fn(),
+    deletePhoto: vi.fn(),
     fetchTripUsage: vi.fn(),
   }
 })
@@ -154,5 +155,64 @@ describe('offline photos', () => {
     vi.mocked(api.listPhotos).mockRejectedValue(new TypeError('Failed to fetch'))
     render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
     expect(await screen.findByRole('button', { name: 'View photo: Ngor' })).toBeVisible()
+  })
+})
+
+describe('deleting photos', () => {
+  const photo = {
+    id: 'p1',
+    journal_entry_id: 'e1',
+    storage_url: 'https://x/full.jpg',
+    thumbnail_url: 'https://x/thumb.jpg',
+    caption: 'Rosso ferry',
+    size_bytes: 1,
+    created_at: '',
+  } as Photo
+
+  it('asks first, then deletes', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPhotos).mockResolvedValue([photo])
+    vi.mocked(api.deletePhoto).mockResolvedValue()
+    render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Delete photo' }))
+    expect(screen.getByText('Delete this photo? This can’t be undone.')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'View photo: Rosso ferry' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(api.deletePhoto).toHaveBeenCalledWith('trip-1', 'day-1', 'p1')
+  })
+
+  it('can delete from the photo viewer, or cancel', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPhotos).mockResolvedValue([photo])
+    render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await user.click(await screen.findByRole('button', { name: 'View photo: Rosso ferry' }))
+    const viewer = screen.getByRole('dialog', { name: 'Photo: Rosso ferry' })
+    await user.click(within(viewer).getByRole('button', { name: 'Delete photo' }))
+    await user.click(within(viewer).getByRole('button', { name: 'Cancel' }))
+    expect(api.deletePhoto).not.toHaveBeenCalled()
+    expect(within(viewer).getByRole('button', { name: 'Delete photo' })).toBeVisible()
+  })
+
+  it('keeps an offline delete on the phone, hidden after a refresh', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPhotos).mockResolvedValue([photo])
+    vi.mocked(api.deletePhoto).mockRejectedValue(new TypeError('Failed to fetch'))
+    const { unmount } = render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Delete photo' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(async () => expect((await getAll()).map((m) => m.kind)).toEqual(['deletePhoto']))
+
+    unmount()
+    const before = vi.mocked(api.listPhotos).mock.calls.length
+    render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await waitFor(() => expect(vi.mocked(api.listPhotos).mock.calls.length).toBeGreaterThan(before))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(
+      screen.queryByRole('button', { name: 'View photo: Rosso ferry' }),
+    ).not.toBeInTheDocument()
   })
 })

@@ -33,6 +33,7 @@ export type MutationKind =
   | 'deleteCostEntry'
   | 'upsertJournalEntry'
   | 'uploadPhoto'
+  | 'deletePhoto'
   | 'createPackingItem'
   | 'updatePackingItem'
   | 'deletePackingItem'

@@ -8,19 +8,38 @@ import {
   type Photo,
 } from '../lib/api'
 import { enqueue, getAll, remove } from '../lib/mutationQueue'
-import { QUEUED_EVENT, UPLOAD_TIMEOUT_MS, isNetworkFailure, withTimeout } from '../lib/offlineWrite'
+import {
+  QUEUED_EVENT,
+  UPLOAD_TIMEOUT_MS,
+  WRITE_TIMEOUT_MS,
+  isNetworkFailure,
+  withTimeout,
+} from '../lib/offlineWrite'
 import { SYNCED_EVENT } from '../lib/replayQueue'
 import { useFocusTrap } from '../components/ui/useFocusTrap'
 import { readCache, writeCache } from '../lib/resourceCache'
-import { pendingPhotos } from './journalQueue'
+import { pendingPhotoDeletes, pendingPhotos } from './journalQueue'
 import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
 
 // PhotoLightbox renders a single photo full-screen with caption. Exported so the
 // trip Journal subtab's travelogue can reuse the same viewer for its thumbnails.
-export function PhotoLightbox({ photo, onClose }: { photo: Photo; onClose: () => void }) {
+// With onDelete it also offers "Delete photo", asked first (confirming opens
+// straight away when the thumbnail's ✕ opened the viewer).
+export function PhotoLightbox({
+  photo,
+  onClose,
+  onDelete,
+  confirmFirst = false,
+}: {
+  photo: Photo
+  onClose: () => void
+  onDelete?: () => void
+  confirmFirst?: boolean
+}) {
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(true, dialogRef)
+  const [confirming, setConfirming] = useState(confirmFirst)
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -59,6 +78,36 @@ export function PhotoLightbox({ photo, onClose }: { photo: Photo; onClose: () =>
           className="photo-lightbox-img"
         />
         {photo.caption && <p className="photo-lightbox-caption">{photo.caption}</p>}
+        {onDelete &&
+          (confirming ? (
+            <div className="photo-lightbox-confirm" role="group" aria-label="Delete this photo?">
+              <span>Delete this photo? This can’t be undone.</span>
+              <div className="photo-lightbox-confirm-btns">
+                <button
+                  type="button"
+                  className="photo-lightbox-btn photo-lightbox-btn--danger"
+                  onClick={onDelete}
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  className="photo-lightbox-btn"
+                  onClick={() => setConfirming(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="photo-lightbox-btn"
+              onClick={() => setConfirming(true)}
+            >
+              Delete photo
+            </button>
+          ))}
       </div>
     </div>
   )
@@ -141,7 +190,9 @@ export function PhotoGrid({
   // the offline queue itself so they're still there after a refresh.
   const [waiting, setWaiting] = useState<{ id: string; url: string }[]>([])
   const [reloadKey, setReloadKey] = useState(0)
-  const [lightbox, setLightbox] = useState<Photo | null>(null)
+  const [lightbox, setLightbox] = useState<{ photo: Photo; confirm: boolean } | null>(null)
+  // deletedIds: photos deleted on this phone whose delete hasn't synced yet.
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set())
   const [capError, setCapError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -183,6 +234,9 @@ export function PhotoGrid({
       if (done) return
       urls = list.map((p) => URL.createObjectURL(p.file))
       setWaiting(list.map((p, i) => ({ id: p.id, url: urls[i] })))
+    })
+    void pendingPhotoDeletes(tripId, dayId).then((ids) => {
+      if (!done) setDeletedIds(ids)
     })
     return () => {
       done = true
@@ -269,24 +323,46 @@ export function PhotoGrid({
     }
   }
 
+  // handleDelete removes the photo at once; without a connection the delete is
+  // kept on the phone (the photo stays hidden) and synced later.
   async function handleDelete(photo: Photo) {
-    // Optimistically remove from list.
+    setLightbox(null)
+    setCapError(null)
     setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+    const keepOnPhone = async () => {
+      await enqueue('deletePhoto', { tripId, dayId, photoId: photo.id })
+      window.dispatchEvent(new CustomEvent(QUEUED_EVENT))
+      setReloadKey((k) => k + 1)
+    }
+    const queueBusy = await getAll().then(
+      (all) => all.length > 0,
+      () => false,
+    )
     try {
-      await deletePhoto(tripId, dayId, photo.id)
+      if (!navigator.onLine || queueBusy) {
+        await keepOnPhone()
+        return
+      }
+      await withTimeout(deletePhoto(tripId, dayId, photo.id), WRITE_TIMEOUT_MS)
       onPhotoChange?.()
-    } catch {
-      // Restore on failure.
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        await keepOnPhone()
+        return
+      }
       setPhotos((prev) => [...prev, photo])
+      setCapError('Couldn’t delete the photo. Try again.')
     }
   }
+
+  const shown = photos.filter((p) => !deletedIds.has(p.id))
 
   async function removeWaiting(id: string) {
     await remove(id)
     setReloadKey((k) => k + 1)
   }
 
-  const hasContent = photos.length > 0 || uploads.length > 0 || waiting.length > 0
+  const hasContent = shown.length > 0 || uploads.length > 0 || waiting.length > 0
 
   return (
     <div className="photo-grid-section">
@@ -298,12 +374,12 @@ export function PhotoGrid({
 
       {hasContent && (
         <div className="photo-grid">
-          {photos.map((p) => (
+          {shown.map((p) => (
             <PhotoThumb
               key={p.id}
               photo={p}
-              onOpen={() => setLightbox(p)}
-              onDelete={() => void handleDelete(p)}
+              onOpen={() => setLightbox({ photo: p, confirm: false })}
+              onDelete={() => setLightbox({ photo: p, confirm: true })}
               readOnly={readOnly}
             />
           ))}
@@ -361,7 +437,15 @@ export function PhotoGrid({
         </>
       )}
 
-      {lightbox && <PhotoLightbox photo={lightbox} onClose={() => setLightbox(null)} />}
+      {lightbox && (
+        <PhotoLightbox
+          key={`${lightbox.photo.id}-${lightbox.confirm}`}
+          photo={lightbox.photo}
+          confirmFirst={lightbox.confirm}
+          onClose={() => setLightbox(null)}
+          onDelete={readOnly ? undefined : () => void handleDelete(lightbox.photo)}
+        />
+      )}
     </div>
   )
 }
