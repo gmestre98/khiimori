@@ -15,6 +15,7 @@ import { pendingPhotoDeletes, pendingPhotos } from './journalQueue'
 import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
 import { deletePhotoOrQueue } from './photoDelete'
+import { rememberPhoto } from '../lib/photoCache'
 
 // PhotoLightbox renders a single photo full-screen with caption. Exported so the
 // trip Journal subtab's travelogue can reuse the same viewer for its thumbnails.
@@ -386,6 +387,9 @@ export function PhotoGrid({
           }
           throw err
         }
+        // Keep the file itself as this photo's offline copy — no need to
+        // download what this phone just sent.
+        void rememberPhoto(photo.storage_url, file)
         setPhotos((prev) => [...prev, photo])
         setUploads((prev) => prev.filter((u) => u.id !== uploadId))
         onPhotoChange?.()

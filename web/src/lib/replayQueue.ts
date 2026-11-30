@@ -16,6 +16,7 @@
 // and add its own handler entries here without changing the replay loop.
 
 import * as api from './api'
+import { rememberPhoto } from './photoCache'
 import { mergeBodies } from '../journal/journalQueue'
 import { getAll, remove, type QueuedMutation } from './mutationQueue'
 import { resolveConflicts } from './conflictResolution'
@@ -317,7 +318,8 @@ async function dispatch(m: QueuedMutation): Promise<void> {
     }
     case 'uploadPhoto': {
       const { tripId, dayId, file, caption } = p as unknown as UploadPhotoPayload
-      await api.uploadPhoto(tripId, dayId, file, caption)
+      const photo = await api.uploadPhoto(tripId, dayId, file, caption)
+      void rememberPhoto(photo.storage_url, file)
       return
     }
     case 'deletePhoto': {
