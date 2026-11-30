@@ -8,6 +8,7 @@ import { _resetForTesting, clearQueue, getAll } from '../lib/mutationQueue'
 import { replayQueue } from '../lib/replayQueue'
 import { JournalEditor } from './JournalEditor'
 import { PhotoGrid } from './PhotoGrid'
+import { shownLists } from './photoList'
 import { mergeBodies, queueJournal } from './journalQueue'
 
 vi.stubGlobal('indexedDB', new IDBFactory())
@@ -41,6 +42,7 @@ function setOnline(value: boolean) {
 }
 
 beforeEach(async () => {
+  shownLists.clear()
   await clearQueue()
   vi.clearAllMocks()
   setOnline(true)

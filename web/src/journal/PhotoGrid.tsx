@@ -16,7 +16,7 @@ import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
 import { deletePhotoOrQueue } from './photoDelete'
 import { rememberPhoto } from '../lib/photoCache'
-import { reconcilePhotos } from './photoList'
+import { reconcilePhotos, shownLists } from './photoList'
 
 // PhotoLightbox renders a single photo full-screen with caption. Exported so the
 // trip Journal subtab's travelogue can reuse the same viewer for its thumbnails.
@@ -293,7 +293,15 @@ export function PhotoGrid({
   onPhotoChange,
   readOnly = false,
 }: PhotoGridProps) {
-  const [photos, setPhotos] = useState<Photo[]>([])
+  // The day's list from this session's memory (if it was open before) shows in
+  // the very first render — no flash of the previous day or of an empty grid.
+  const listKey = `${tripId}/${dayId}`
+  const [photos, setPhotos] = useState<Photo[]>(() => shownLists.get(listKey) ?? [])
+  const [photosKey, setPhotosKey] = useState(listKey)
+  if (photosKey !== listKey) {
+    setPhotosKey(listKey)
+    setPhotos(shownLists.get(listKey) ?? [])
+  }
   const [uploads, setUploads] = useState<UploadItem[]>([])
   // waiting: photos kept on the phone until the connection works, shown from
   // the offline queue itself so they're still there after a refresh.
@@ -320,13 +328,16 @@ export function PhotoGrid({
     // and only what changed is swapped in (see reconcilePhotos) — so unchanged
     // photos keep their links and don't load again. Offline, the phone's list
     // simply stays.
-    const onPhone = readCache<Photo[]>(cacheKeys.photos(tripId, dayId)).then(
-      (cached) => {
-        if (!done && cached && !loadedRef.current) setPhotos(cached.data)
-        return cached?.data
-      },
-      () => undefined,
-    )
+    const remembered = shownLists.get(`${tripId}/${dayId}`)
+    const onPhone: Promise<Photo[] | undefined> = remembered
+      ? Promise.resolve(remembered)
+      : readCache<Photo[]>(cacheKeys.photos(tripId, dayId)).then(
+          (cached) => {
+            if (!done && cached && !loadedRef.current) setPhotos(cached.data)
+            return cached?.data
+          },
+          () => undefined,
+        )
     listPhotos(tripId, dayId, controller.signal)
       .then(async (fresh) => {
         const shown = await reconcilePhotos(await onPhone, fresh)
@@ -372,6 +383,12 @@ export function PhotoGrid({
 
   // Write the list through to the on-device cache on every change (load, upload,
   // delete) so a collapsed DayDiary row can show a photo count without a request.
+  useEffect(() => {
+    if (photosKey === `${tripId}/${dayId}` && (loadedRef.current || photos.length > 0)) {
+      shownLists.set(photosKey, photos)
+    }
+  }, [photos, photosKey, tripId, dayId])
+
   useEffect(() => {
     if (!loadedRef.current) return
     void writeCache(cacheKeys.photos(tripId, dayId), photos)

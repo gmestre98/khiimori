@@ -12,6 +12,28 @@
 // PHOTO_CACHE must match the name in public/sw.js.
 export const PHOTO_CACHE = 'khiimori-photos'
 
+// KEPT_TRIPS_KEY is an entry in the photo cache listing the trips whose photos
+// are kept (the current trip). The service worker reads it to store any photo
+// of those trips as it's viewed — so photos end up on the phone even if the
+// background download never ran (slow connection, app closed early).
+// Must match public/sw.js.
+export const KEPT_TRIPS_KEY = 'https://khiimori.app/kept-photo-trips'
+
+// setKeptTrips records which trips' photos the phone keeps. Best-effort.
+export async function setKeptTrips(tripIds: string[]): Promise<void> {
+  const api = cacheApi()
+  if (!api) return
+  try {
+    const cache = await api.open(PHOTO_CACHE)
+    await cache.put(
+      KEPT_TRIPS_KEY,
+      new Response(JSON.stringify(tripIds), { headers: { 'Content-Type': 'application/json' } }),
+    )
+  } catch {
+    // best-effort
+  }
+}
+
 function cacheApi(): CacheStorage | null {
   return typeof caches === 'undefined' ? null : caches
 }
@@ -31,6 +53,7 @@ export function photoCacheKey(url: string): string | null {
 
 // tripIdOfKey reads the trip id out of a cached photo's object path.
 export function tripIdOfKey(key: string): string | null {
+  if (key === KEPT_TRIPS_KEY) return null
   const m = /\/trips\/([^/]+)\/[^/]+$/.exec(new URL(key).pathname)
   return m ? m[1] : null
 }
@@ -116,6 +139,7 @@ export async function prunePhotos(keepTripIds: string[]): Promise<void> {
     const cache = await api.open(PHOTO_CACHE)
     const keep = new Set(keepTripIds)
     for (const req of await cache.keys()) {
+      if (req.url === KEPT_TRIPS_KEY) continue
       const trip = tripIdOfKey(req.url)
       if (!trip || !keep.has(trip)) await cache.delete(req)
     }

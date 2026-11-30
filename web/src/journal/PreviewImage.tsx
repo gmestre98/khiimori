@@ -1,4 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { photoCacheKey } from '../lib/photoCache'
+
+// shownImages remembers, for this app session, every image that has finished
+// loading (by object path, so a re-signed link counts as the same image). Such
+// an image is in the browser's memory, so it is drawn straight away instead of
+// fading in again — moving between days doesn't look like a reload.
+const shownImages = new Set<string>()
+const imageKey = (src: string) => photoCacheKey(src) ?? src
 
 interface PreviewImageProps {
   src: string
@@ -26,7 +34,7 @@ export function PreviewImage({
   imgClassName,
   loadedClassName,
 }: PreviewImageProps) {
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(() => shownImages.has(imageKey(src)))
   const imgRef = useRef<HTMLImageElement>(null)
 
   // A cached image can finish loading before React binds onLoad, which would
@@ -50,7 +58,10 @@ export function PreviewImage({
         alt={alt}
         className={`${imgClassName}${loaded ? ` ${loadedClassName}` : ''}`}
         loading="lazy"
-        onLoad={() => setLoaded(true)}
+        onLoad={() => {
+          shownImages.add(imageKey(src))
+          setLoaded(true)
+        }}
       />
     </>
   )

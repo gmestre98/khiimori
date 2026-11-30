@@ -16,7 +16,11 @@ vi.mock('./api', async (importActual) => {
     listPhotos: vi.fn(),
   }
 })
-vi.mock('./photoCache', () => ({ warmPhotos: vi.fn(), prunePhotos: vi.fn() }))
+vi.mock('./photoCache', () => ({
+  warmPhotos: vi.fn(),
+  prunePhotos: vi.fn(),
+  setKeptTrips: vi.fn(),
+}))
 vi.mock('./dayRouteCache', () => ({ warmDayRoute: vi.fn() }))
 vi.mock('./tilePrefetch', () => ({ prefetchTiles: vi.fn() }))
 vi.mock('./regionPlaces', () => ({ warmRegionPlaces: vi.fn() }))
@@ -25,7 +29,7 @@ import * as api from './api'
 import { warmDayRoute } from './dayRouteCache'
 import { prefetchTiles } from './tilePrefetch'
 import { warmRegionPlaces } from './regionPlaces'
-import { prunePhotos, warmPhotos } from './photoCache'
+import { prunePhotos, setKeptTrips, warmPhotos } from './photoCache'
 import { prefetchAllTripsForOffline, resetPrefetchForTest } from './offlinePrefetch'
 
 const fetchTrips = vi.mocked(api.fetchTrips)
@@ -159,16 +163,28 @@ describe('prefetchAllTripsForOffline', () => {
     expect(fetchTrips).not.toHaveBeenCalled()
   })
 
-  it('skips on a Save-Data connection', async () => {
+  it('only records the current trip on a Save-Data connection', async () => {
     setConnection({ saveData: true })
+    fetchTrips.mockResolvedValue({
+      ...emptyTrips(),
+      current: [trip('cur', '2026-06-01', '2026-06-02')],
+    })
     await prefetchAllTripsForOffline()
-    expect(fetchTrips).not.toHaveBeenCalled()
+    expect(vi.mocked(setKeptTrips)).toHaveBeenCalledWith(['cur'])
+    expect(fetchDay).not.toHaveBeenCalled()
+    expect(vi.mocked(warmPhotos)).not.toHaveBeenCalled()
   })
 
-  it('skips on a 2G connection', async () => {
+  it('only records the current trip on a 2G connection', async () => {
     setConnection({ effectiveType: '2g' })
+    fetchTrips.mockResolvedValue({
+      ...emptyTrips(),
+      current: [trip('cur', '2026-06-01', '2026-06-02')],
+    })
     await prefetchAllTripsForOffline()
-    expect(fetchTrips).not.toHaveBeenCalled()
+    expect(vi.mocked(setKeptTrips)).toHaveBeenCalledWith(['cur'])
+    expect(fetchDay).not.toHaveBeenCalled()
+    expect(vi.mocked(warmPhotos)).not.toHaveBeenCalled()
   })
 
   it('does not throw when a day fetch fails', async () => {

@@ -131,4 +131,12 @@ describe('service worker — journal photos', () => {
     expect(w.cachesByName.has('khiimori-photos')).toBe(true)
     expect(w.cachesByName.has('khiimori-shell-v0')).toBe(false)
   })
+
+  it('keeps a viewed photo of a trip the app listed, even with nothing stored yet', async () => {
+    const w = loadWorker()
+    const cache = await w.caches.open('khiimori-photos')
+    await cache.put('https://khiimori.app/kept-photo-trips', new Response(JSON.stringify(['t1'])))
+    await w.get(photo('a'))
+    expect(await cache.match('https://storage.googleapis.com/bucket/trips/t1/abc123')).toBeTruthy()
+  })
 })
