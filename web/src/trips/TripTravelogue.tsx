@@ -149,6 +149,8 @@ export function TripTravelogue({
     visible.map((s) => s.day),
   )
   const written = visible.filter(hasContent)
+  // Every photo of the trip in day order, so the viewer can swipe across days.
+  const allPhotos = visible.flatMap((s) => s.photos.map((photo) => ({ photo, dayId: s.day.id })))
 
   async function handleDelete(photo: Photo, dayId: string) {
     setLightbox(null)
@@ -240,6 +242,11 @@ export function TripTravelogue({
         <PhotoLightbox
           key={lightbox.photo.id}
           photo={lightbox.photo}
+          photos={allPhotos.map((a) => a.photo)}
+          onNavigate={(p) => {
+            const hit = allPhotos.find((a) => a.photo.id === p.id)
+            if (hit) setLightbox(hit)
+          }}
           onClose={() => setLightbox(null)}
           onDelete={() => void handleDelete(lightbox.photo, lightbox.dayId)}
         />

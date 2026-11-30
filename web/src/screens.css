@@ -3756,3 +3756,59 @@ button.bk-chip {
 .photo-lightbox-confirm {
   flex: none;
 }
+
+/* Photo viewer: count + close on top, swipeable stage with ‹ › for mice. */
+.photo-lightbox-top {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+}
+.photo-lightbox-count {
+  margin-right: auto;
+  padding-left: 4px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.photo-lightbox-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  align-self: stretch;
+  touch-action: pan-y;
+  user-select: none;
+}
+.photo-lightbox-stage .photo-lightbox-img {
+  transition: transform 0.18s ease-out;
+  -webkit-user-drag: none;
+}
+.photo-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+.photo-lightbox-nav--prev {
+  left: 4px;
+}
+.photo-lightbox-nav--next {
+  right: 4px;
+}
+@media (hover: none) and (pointer: coarse) {
+  .photo-lightbox-nav {
+    display: none;
+  }
+}
