@@ -3724,3 +3724,35 @@ button.bk-chip {
   display: flex;
   gap: 10px;
 }
+
+/* Photo viewer fits the visible screen on phones: close button, photo, caption
+   and actions stack in a column, the photo shrinking so "Delete photo" is never
+   pushed under the tab bar or the browser's toolbar. */
+.photo-lightbox-overlay {
+  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+  background: rgba(10, 10, 10, 0.96);
+  z-index: 2000;
+}
+.photo-lightbox {
+  width: 100%;
+  max-width: 960px;
+  max-height: 100%;
+  gap: 12px;
+}
+.photo-lightbox-close {
+  position: static;
+  align-self: flex-end;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.photo-lightbox-img {
+  min-height: 0;
+  max-height: calc(100vh - 300px);
+  max-height: calc(100dvh - 300px);
+}
+.photo-lightbox-caption,
+.photo-lightbox-btn,
+.photo-lightbox-confirm {
+  flex: none;
+}

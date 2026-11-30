@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Day, Photo, Trip } from '../lib/api'
 import { PreviewImage } from '../journal/PreviewImage'
 import { PhotoLightbox } from '../journal/PhotoGrid'
+import { deletePhotoOrQueue } from '../journal/photoDelete'
+import { pendingPhotoDeletes } from '../journal/journalQueue'
 import { DateBox } from '../components/ui/DateBox'
 import { buildDayMetas, type DayMeta } from './tripDays'
 import { hasContent, type DaySummary } from './travelogue'
@@ -119,12 +121,50 @@ export function TripTravelogue({
   view: 'days' | 'photos'
   summaries: DaySummary[]
 }) {
-  const [lightboxPhoto, setLightboxPhoto] = useState<Photo | null>(null)
-  const metas = buildDayMetas(
-    summaries.map((s) => s.date),
-    summaries.map((s) => s.day),
+  const [lightbox, setLightbox] = useState<{ photo: Photo; dayId: string } | null>(null)
+  // removed hides photos deleted here, or deleted offline and still waiting to
+  // sync, until the travelogue is next loaded.
+  const [removed, setRemoved] = useState<Set<string>>(new Set())
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    void Promise.all(summaries.map((s) => pendingPhotoDeletes(trip.id, s.day.id))).then(
+      (sets) => {
+        if (!alive) return
+        const ids = sets.flatMap((set) => [...set])
+        if (ids.length) setRemoved((prev) => new Set([...prev, ...ids]))
+      },
+      () => {},
+    )
+    return () => {
+      alive = false
+    }
+  }, [trip.id, summaries])
+
+  const visible = summaries.map((s) =>
+    removed.size ? { ...s, photos: s.photos.filter((p) => !removed.has(p.id)) } : s,
   )
-  const written = summaries.filter(hasContent)
+  const metas = buildDayMetas(
+    visible.map((s) => s.date),
+    visible.map((s) => s.day),
+  )
+  const written = visible.filter(hasContent)
+
+  async function handleDelete(photo: Photo, dayId: string) {
+    setLightbox(null)
+    setDeleteError(null)
+    setRemoved((prev) => new Set(prev).add(photo.id))
+    try {
+      await deletePhotoOrQueue(trip.id, dayId, photo.id)
+    } catch {
+      setRemoved((prev) => {
+        const next = new Set(prev)
+        next.delete(photo.id)
+        return next
+      })
+      setDeleteError('Couldn’t delete the photo. Try again.')
+    }
+  }
 
   return (
     <section className="trip-travelogue" aria-label="Travelogue">
@@ -137,7 +177,7 @@ export function TripTravelogue({
                 trip={trip}
                 summary={s}
                 meta={metas[s.index]}
-                onOpenPhoto={setLightboxPhoto}
+                onOpenPhoto={(p) => setLightbox({ photo: p, dayId: s.day.id })}
               />
             ))}
           </div>
@@ -147,10 +187,10 @@ export function TripTravelogue({
             photos — whatever you tick off in the plan shows up there too.
           </p>
         )
-      ) : summaries.some((s) => s.photos.length > 0) ? (
+      ) : visible.some((s) => s.photos.length > 0) ? (
         <div className="journal-photo-days">
           <span className="fg-label">All photos · grouped by day</span>
-          {summaries
+          {visible
             .filter((s) => s.photos.length > 0)
             .map((s) => (
               <section
@@ -171,7 +211,7 @@ export function TripTravelogue({
                       key={p.id}
                       type="button"
                       className="journal-photo-tile"
-                      onClick={() => setLightboxPhoto(p)}
+                      onClick={() => setLightbox({ photo: p, dayId: s.day.id })}
                       aria-label={p.caption ? `Photo: ${p.caption}` : 'Open photo'}
                     >
                       <PreviewImage
@@ -191,8 +231,18 @@ export function TripTravelogue({
       ) : (
         <p className="fg-empty">No photos yet. Add some from a day’s Journal view.</p>
       )}
-      {lightboxPhoto && (
-        <PhotoLightbox photo={lightboxPhoto} onClose={() => setLightboxPhoto(null)} />
+      {deleteError && (
+        <p role="alert" className="fg-error">
+          {deleteError}
+        </p>
+      )}
+      {lightbox && (
+        <PhotoLightbox
+          key={lightbox.photo.id}
+          photo={lightbox.photo}
+          onClose={() => setLightbox(null)}
+          onDelete={() => void handleDelete(lightbox.photo, lightbox.dayId)}
+        />
       )}
     </section>
   )
