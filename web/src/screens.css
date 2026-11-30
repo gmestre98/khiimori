@@ -3812,3 +3812,25 @@ button.bk-chip {
     display: none;
   }
 }
+
+/* The viewer's photo fills a fixed box (so caption and buttons don't jump
+   between photos); the thumbnail stands in, scaled up, until the full photo
+   has loaded on top of it. */
+.photo-lightbox-frame {
+  display: grid;
+  width: 100%;
+  height: calc(100vh - 300px);
+  height: calc(100dvh - 300px);
+  transition: transform 0.18s ease-out;
+}
+.photo-lightbox-frame > .photo-lightbox-img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  border-radius: 0;
+}
+.photo-lightbox-img--loading {
+  opacity: 0;
+}
