@@ -42,6 +42,10 @@ export function PhotoLightbox({
   useFocusTrap(true, dialogRef)
   const [confirming, setConfirming] = useState(confirmFirst)
   const [dragX, setDragX] = useState(0)
+  // The thumbnail (or the inline blurred preview) shows at once, full size,
+  // while the full photo decodes on top of it — so a swipe never shows a blank.
+  const [fullLoaded, setFullLoaded] = useState(false)
+  const placeholder = photo.thumbnail_url || photo.preview
   const drag = useRef<{ x: number; y: number; t: number; horizontal: boolean | null } | null>(null)
 
   const index = photos && onNavigate ? photos.findIndex((p) => p.id === photo.id) : -1
@@ -60,7 +64,11 @@ export function PhotoLightbox({
 
   // Warm the neighbours so a swipe shows the next photo at once.
   useEffect(() => {
-    for (const p of [prev, next]) if (p) new Image().src = p.storage_url
+    for (const p of [prev, next]) {
+      if (!p) continue
+      if (p.thumbnail_url) new Image().src = p.thumbnail_url
+      new Image().src = p.storage_url
+    }
   }, [prev, next])
 
   function onPointerDown(e: React.PointerEvent) {
@@ -141,13 +149,31 @@ export function PhotoLightbox({
               ‹
             </button>
           )}
-          <img
-            src={photo.storage_url}
-            alt={photo.caption || 'Photo'}
-            className="photo-lightbox-img"
-            draggable={false}
+          <div
+            className="photo-lightbox-frame"
             style={dragX ? { transform: `translateX(${dragX}px)`, transition: 'none' } : undefined}
-          />
+          >
+            {placeholder && !fullLoaded && (
+              <img
+                src={placeholder}
+                alt=""
+                aria-hidden="true"
+                className="photo-lightbox-img photo-lightbox-img--placeholder"
+                draggable={false}
+              />
+            )}
+            <img
+              src={photo.storage_url}
+              alt={photo.caption || 'Photo'}
+              className={
+                placeholder && !fullLoaded
+                  ? 'photo-lightbox-img photo-lightbox-img--loading'
+                  : 'photo-lightbox-img'
+              }
+              draggable={false}
+              onLoad={() => setFullLoaded(true)}
+            />
+          </div>
           {next && (
             <button
               type="button"

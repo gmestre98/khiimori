@@ -137,6 +137,9 @@ const SHELL_URLS = [
 // therefore NOT cacheable here and falls through to the app-shell handler.
 function isCacheableRead(request, url) {
   if (request.method !== 'GET') return false
+  // Journal photo files live under …/trips/<id>/… on Cloud Storage too; they are
+  // not API reads (they have their own cache — see PHOTO_CACHE).
+  if (url.hostname === PHOTO_HOST) return false
   const isApi = url.origin !== self.location.origin || url.pathname.startsWith('/api/')
   if (!isApi) return false
   const p = url.pathname
@@ -158,10 +161,10 @@ self.addEventListener('install', (event) => {
 // immediately (without waiting for a full page reload per-client).
 // Broadcasts SW_ACTIVATED so the app can reload and pick up the new shell.
 self.addEventListener('activate', (event) => {
-  const keep = new Set([CACHE_NAME, DATA_CACHE, TILE_CACHE, COVER_CACHE])
+  const keep = new Set([CACHE_NAME, DATA_CACHE, TILE_CACHE, COVER_CACHE, PHOTO_CACHE])
   event.waitUntil(
-    caches
-      .keys()
+    purgePhotosFromDataCache()
+      .then(() => caches.keys())
       .then((keys) =>
         Promise.all(
           keys
@@ -179,6 +182,19 @@ self.addEventListener('activate', (event) => {
       ),
   )
 })
+
+// purgePhotosFromDataCache drops photo files an earlier worker wrongly kept in
+// the data cache (keyed by expiring signed links, so they were dead weight).
+async function purgePhotosFromDataCache() {
+  try {
+    const cache = await caches.open(DATA_CACHE)
+    for (const req of await cache.keys()) {
+      if (new URL(req.url).hostname === PHOTO_HOST) await cache.delete(req)
+    }
+  } catch {
+    // best-effort
+  }
+}
 
 // SKIP_WAITING: the app (registerSW) posts this when it detects a new worker
 // waiting. Calling skipWaiting() here makes the new SW take control of all
@@ -266,14 +282,36 @@ async function cacheFirstCover(request) {
 }
 
 // photoFromCache serves a journal photo from the photo cache when the phone has
-// it (whatever the link's signature), else from the network untouched.
+// it (whatever the link's signature). On a miss it fetches the photo; if the
+// phone is already keeping photos of that trip (the current trip — the app
+// prunes the rest), the copy is stored too, so a photo viewed before the
+// background download reached it is kept from then on.
 async function photoFromCache(request, url) {
+  const key = url.origin + url.pathname
+  let cache
   try {
-    const cache = await caches.open(PHOTO_CACHE)
-    const cached = await cache.match(url.origin + url.pathname)
+    cache = await caches.open(PHOTO_CACHE)
+    const cached = await cache.match(key, { ignoreVary: true })
     if (cached) return cached
   } catch {
-    // fall through to the network
+    return fetch(request)
+  }
+  const trip = /\/trips\/([^/]+)\/[^/]+$/.exec(url.pathname)
+  let keepTrip = false
+  if (trip) {
+    const marker = `/trips/${trip[1]}/`
+    keepTrip = (await cache.keys()).some((r) => r.url.includes(marker))
+  }
+  if (keepTrip) {
+    try {
+      const res = await fetch(url.href, { mode: 'cors', credentials: 'omit' })
+      if (res.ok) {
+        await cache.put(key, res.clone()).catch(() => {})
+        return res
+      }
+    } catch {
+      // CORS or network trouble — fall back to the page's own request
+    }
   }
   return fetch(request)
 }
@@ -329,6 +367,12 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  // Journal photos (signed Cloud Storage links) → the phone's copy when it has one.
+  if (url.hostname === PHOTO_HOST) {
+    event.respondWith(photoFromCache(request, url))
+    return
+  }
+
   // Cacheable API reads (same-origin under /api, or cross-origin) → network-first
   // data cache, across all trips (see isCacheableRead).
   if (isCacheableRead(request, url)) {
@@ -348,12 +392,6 @@ self.addEventListener('fetch', (event) => {
   // offline once its tiles have been pre-fetched (tilePrefetch) or viewed online.
   if (TILE_HOST_RE.test(url.hostname)) {
     event.respondWith(cacheFirstTile(request, url))
-    return
-  }
-
-  // Journal photos (signed Cloud Storage links) → the phone's copy when it has one.
-  if (url.hostname === PHOTO_HOST) {
-    event.respondWith(photoFromCache(request, url))
     return
   }
 

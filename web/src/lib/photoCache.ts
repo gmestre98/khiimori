@@ -79,7 +79,7 @@ export async function warmPhotos(urls: string[], signal?: AbortSignal): Promise<
     while (next < todo.length && !full && !signal?.aborted) {
       const { url, key } = todo[next++]
       try {
-        if (await cache.match(key)) continue
+        if (await cache.match(key, { ignoreVary: true })) continue
         const res = await fetch(url, { mode: 'cors', credentials: 'omit', signal })
         if (!res.ok) continue
         await cache.put(key, res)

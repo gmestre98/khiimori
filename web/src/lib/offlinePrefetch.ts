@@ -100,7 +100,7 @@ async function prewarmDay(
   trip: Trip,
   date: string,
   signal?: AbortSignal,
-  photos?: Photo[],
+  photos?: PhotoDay[],
 ): Promise<LatLng[]> {
   try {
     const day = await fetchDay(trip.id, date, signal)
@@ -119,7 +119,7 @@ async function prewarmDay(
       try {
         const list = await listPhotos(trip.id, day.id, signal)
         void writeCache(cacheKeys.photos(trip.id, day.id), list)
-        photos.push(...list)
+        if (list.length) photos.push({ tripId: trip.id, dayId: day.id, photos: list })
       } catch {
         // photo list unavailable — those images stay uncached
       }
@@ -136,7 +136,11 @@ async function prewarmDay(
 // prewarmTrip fetches a trip's cross-cutting reads (backlog, budget, expenses)
 // and every one of its days, accumulating the geocoded waypoints so the caller
 // can warm their map tiles.
-async function prewarmTrip(trip: Trip, signal?: AbortSignal, photos?: Photo[]): Promise<LatLng[]> {
+async function prewarmTrip(
+  trip: Trip,
+  signal?: AbortSignal,
+  photos?: PhotoDay[],
+): Promise<LatLng[]> {
   await Promise.all([
     swallow(fetchBacklog(trip.id, signal)),
     swallow(fetchBudgetRollup(trip.id, signal)),
@@ -159,33 +163,27 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
   hasRun = true
   try {
     const trips = await fetchTrips(signal)
-    const all = [...trips.current, ...trips.upcoming, ...trips.past]
-    const points: LatLng[] = []
-    // The current trip's journal photos are kept on the phone too (images, not
-    // just their lists) — see photoCache.
     const currentIds = new Set(trips.current.map((t) => t.id))
-    const photos: Photo[] = []
-    // One trip at a time (each trip already fans its days out to CONCURRENCY),
-    // so we don't multiply the in-flight count across trips.
-    for (const trip of all) {
+    const points: LatLng[] = []
+    // The current trip goes first — its data, then its journal photos (images,
+    // not just their lists; see photoCache) — so what's needed on the road is
+    // on the phone before the rest of the history is refreshed. One trip at a
+    // time (each trip already fans its days out to CONCURRENCY), so we don't
+    // multiply the in-flight count across trips.
+    const photoDays: PhotoDay[] = []
+    for (const trip of trips.current) {
       if (signal?.aborted) return
-      points.push(
-        ...(await prewarmTrip(trip, signal, currentIds.has(trip.id) ? photos : undefined)),
-      )
+      points.push(...(await prewarmTrip(trip, signal, photoDays)))
     }
     if (currentIds.size > 0) {
       if (signal?.aborted) return
       await prunePhotos([...currentIds])
       void requestPersistentStorage()
-      // Thumbnails first (small, what the grids show), then the full photos.
-      await warmPhotos(
-        photos.map((p) => p.thumbnail_url).filter((u): u is string => !!u),
-        signal,
-      )
-      await warmPhotos(
-        photos.map((p) => p.storage_url),
-        signal,
-      )
+      await warmTripPhotos(photoDays, signal)
+    }
+    for (const trip of [...trips.upcoming, ...trips.past]) {
+      if (signal?.aborted) return
+      points.push(...(await prewarmTrip(trip, signal)))
     }
     // Data is cached; now warm the map tiles around every stop (best-effort,
     // bounded/throttled, and a no-op without a controlling service worker).
@@ -197,6 +195,39 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
     await warmRegionPlaces(points, signal)
   } catch {
     // Couldn't even list trips (offline / transient) — nothing to pre-warm.
+  }
+}
+
+// PhotoDay is one day's journal photos, collected while pre-warming the
+// current trip.
+interface PhotoDay {
+  tripId: string
+  dayId: string
+  photos: Photo[]
+}
+
+// warmTripPhotos stores the current trip's photos: every thumbnail first (small,
+// what the grids show), then the full photos day by day. Photo links are signed
+// and expire after a few minutes, so each day's list is fetched again right
+// before its full photos are downloaded — a long download on slow wifi doesn't
+// end up with dead links halfway through.
+async function warmTripPhotos(days: PhotoDay[], signal?: AbortSignal): Promise<void> {
+  await warmPhotos(
+    days.flatMap((d) => d.photos.map((p) => p.thumbnail_url).filter((u): u is string => !!u)),
+    signal,
+  )
+  for (const d of days) {
+    if (signal?.aborted) return
+    let photos = d.photos
+    try {
+      photos = await listPhotos(d.tripId, d.dayId, signal)
+    } catch {
+      // keep the earlier list — its links may still be valid
+    }
+    await warmPhotos(
+      photos.map((p) => p.storage_url),
+      signal,
+    )
   }
 }
 

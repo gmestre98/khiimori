@@ -211,15 +211,46 @@ describe('current trip photos', () => {
       },
     ])
     await prefetchAllTripsForOffline()
-    // Photo lists only for the current trip.
+    // Photo lists only for the current trip: once while pre-warming, then again
+    // per day right before its full photos (fresh links).
     expect(vi.mocked(api.listPhotos).mock.calls.every(([t]) => t === 'cur')).toBe(true)
-    expect(vi.mocked(api.listPhotos)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.listPhotos)).toHaveBeenCalledTimes(4)
     expect(vi.mocked(prunePhotos)).toHaveBeenCalledWith(['cur'])
     const calls = vi.mocked(warmPhotos).mock.calls.map(([urls]) => urls)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(3)
+    expect(calls[0]).toHaveLength(2)
     expect(calls[0].every((u) => u.includes('_thumb'))).toBe(true)
-    expect(calls[1]).toHaveLength(2)
-    expect(calls[1].some((u) => u.includes('_thumb'))).toBe(false)
+    for (const full of calls.slice(1)) {
+      expect(full).toHaveLength(1)
+      expect(full[0]).not.toContain('_thumb')
+    }
+  })
+
+  it('stores the current trip’s photos before refreshing other trips', async () => {
+    const order: string[] = []
+    fetchTrips.mockResolvedValue({
+      current: [trip('cur', '2026-06-01', '2026-06-01')],
+      upcoming: [],
+      past: [trip('old', '2025-01-01', '2025-01-01')],
+    })
+    fetchDay.mockImplementation(async (t, d) => {
+      order.push(`day:${t}`)
+      return day(`day-${d}`, d)
+    })
+    fetchJournalEntry.mockResolvedValue({
+      id: 'e',
+      day_id: 'd',
+      author_id: 'u',
+      body: 'x',
+      created_at: '',
+      updated_at: '',
+    })
+    vi.mocked(api.listPhotos).mockResolvedValue([])
+    vi.mocked(prunePhotos).mockImplementation(async () => {
+      order.push('photos')
+    })
+    await prefetchAllTripsForOffline()
+    expect(order).toEqual(['day:cur', 'photos', 'day:old'])
   })
 
   it('stores no photos when there is no current trip', async () => {
