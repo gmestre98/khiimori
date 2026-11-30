@@ -85,6 +85,15 @@ const COVER_CACHE = 'khiimori-covers'
 const MAX_COVER_ENTRIES = 200
 const COVER_PATH_RE = /\/trips\/[^/]+\/cover\/[0-9a-f]{12}$/
 
+// PHOTO_CACHE holds the current trip's journal photos (filled by the app — see
+// src/lib/photoCache.ts, whose PHOTO_CACHE must match). Photo links are signed
+// Cloud Storage URLs whose query changes every listing, so entries are keyed by
+// origin + path only. Objects never change (random keys), so cache-first is
+// always right, and a photo shows offline long after its link has expired.
+// Not versioned with the app; the app prunes it to the current trip.
+const PHOTO_CACHE = 'khiimori-photos'
+const PHOTO_HOST = 'storage.googleapis.com'
+
 // MAX_TILE_ENTRIES caps how many tiles we keep so opportunistic caching (tiles
 // fetched as the user pans while online) plus pre-fetch can't grow without
 // bound. At ~20 KB/tile this holds the tile cache near ~50 MB. When exceeded we
@@ -256,6 +265,19 @@ async function cacheFirstCover(request) {
   return response
 }
 
+// photoFromCache serves a journal photo from the photo cache when the phone has
+// it (whatever the link's signature), else from the network untouched.
+async function photoFromCache(request, url) {
+  try {
+    const cache = await caches.open(PHOTO_CACHE)
+    const cached = await cache.match(url.origin + url.pathname)
+    if (cached) return cached
+  } catch {
+    // fall through to the network
+  }
+  return fetch(request)
+}
+
 // networkFirstShell: try the network (fresh shell), fall back to the cached
 // `index.html` when offline so the SPA still boots.
 async function networkFirstShell(request) {
@@ -326,6 +348,12 @@ self.addEventListener('fetch', (event) => {
   // offline once its tiles have been pre-fetched (tilePrefetch) or viewed online.
   if (TILE_HOST_RE.test(url.hostname)) {
     event.respondWith(cacheFirstTile(request, url))
+    return
+  }
+
+  // Journal photos (signed Cloud Storage links) → the phone's copy when it has one.
+  if (url.hostname === PHOTO_HOST) {
+    event.respondWith(photoFromCache(request, url))
     return
   }
 

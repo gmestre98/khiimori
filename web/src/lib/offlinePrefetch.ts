@@ -18,7 +18,8 @@
 //     yet, which is exactly the state we started from.
 //
 // Data volume is small: trip JSON is tens of KB per trip, so pre-warming the
-// whole history costs a few MB of cache at most (photos are excluded). After the
+// whole history costs a few MB of cache at most. Photos are kept for the
+// current trip only (thumbnails, then full images — see photoCache). After the
 // data it also warms the map tiles around every stop (tilePrefetch) — bounded
 // and throttled — so the maps have their background offline too.
 
@@ -30,9 +31,14 @@ import {
   fetchJournalEntry,
   fetchTrips,
   listCostEntries,
+  listPhotos,
   type LatLng,
+  type Photo,
   type Trip,
 } from './api'
+import { cacheKeys } from './cacheKeys'
+import { writeCache } from './resourceCache'
+import { prunePhotos, warmPhotos } from './photoCache'
 import { collectLocations } from '../trips/locatedItems'
 import { warmDayRoute } from './dayRouteCache'
 import { warmRegionPlaces } from './regionPlaces'
@@ -90,11 +96,34 @@ async function swallow(p: Promise<unknown>): Promise<void> {
 // prewarmDay fetches one day and pre-geocodes its stops so the day screen and
 // the maps work offline. Returns the day's geocoded waypoints (for the tile
 // pre-fetch), or [] when it has none / couldn't load. Failures are swallowed.
-async function prewarmDay(trip: Trip, date: string, signal?: AbortSignal): Promise<LatLng[]> {
+async function prewarmDay(
+  trip: Trip,
+  date: string,
+  signal?: AbortSignal,
+  photos?: Photo[],
+): Promise<LatLng[]> {
   try {
     const day = await fetchDay(trip.id, date, signal)
     // Journal text (when the day has an entry) — 404s for empty days are fine.
-    await swallow(fetchJournalEntry(trip.id, day.id, signal))
+    let hasEntry = false
+    try {
+      const entry = await fetchJournalEntry(trip.id, day.id, signal)
+      hasEntry = true
+      void writeCache(cacheKeys.journal(trip.id, day.id), entry)
+    } catch {
+      // no entry for this day (or unreachable) — nothing to keep
+    }
+    // For the current trip, the day's photo list too (photos given): kept in the
+    // app cache for the day screen, and collected so their images get stored.
+    if (photos && hasEntry) {
+      try {
+        const list = await listPhotos(trip.id, day.id, signal)
+        void writeCache(cacheKeys.photos(trip.id, day.id), list)
+        photos.push(...list)
+      } catch {
+        // photo list unavailable — those images stay uncached
+      }
+    }
     // Pre-geocode the day's stops so the maps have their pins offline.
     // warmDayRoute is itself best-effort (swallows its own failures).
     return await warmDayRoute(trip.id, date, collectLocations(day), signal)
@@ -107,7 +136,7 @@ async function prewarmDay(trip: Trip, date: string, signal?: AbortSignal): Promi
 // prewarmTrip fetches a trip's cross-cutting reads (backlog, budget, expenses)
 // and every one of its days, accumulating the geocoded waypoints so the caller
 // can warm their map tiles.
-async function prewarmTrip(trip: Trip, signal?: AbortSignal): Promise<LatLng[]> {
+async function prewarmTrip(trip: Trip, signal?: AbortSignal, photos?: Photo[]): Promise<LatLng[]> {
   await Promise.all([
     swallow(fetchBacklog(trip.id, signal)),
     swallow(fetchBudgetRollup(trip.id, signal)),
@@ -116,7 +145,7 @@ async function prewarmTrip(trip: Trip, signal?: AbortSignal): Promise<LatLng[]> 
   const dates = datesInRange(trip.start_date, trip.end_date)
   const points: LatLng[] = []
   await runPool(dates, async (date) => {
-    points.push(...(await prewarmDay(trip, date, signal)))
+    points.push(...(await prewarmDay(trip, date, signal, photos)))
   })
   return points
 }
@@ -132,11 +161,31 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
     const trips = await fetchTrips(signal)
     const all = [...trips.current, ...trips.upcoming, ...trips.past]
     const points: LatLng[] = []
+    // The current trip's journal photos are kept on the phone too (images, not
+    // just their lists) — see photoCache.
+    const currentIds = new Set(trips.current.map((t) => t.id))
+    const photos: Photo[] = []
     // One trip at a time (each trip already fans its days out to CONCURRENCY),
     // so we don't multiply the in-flight count across trips.
     for (const trip of all) {
       if (signal?.aborted) return
-      points.push(...(await prewarmTrip(trip, signal)))
+      points.push(
+        ...(await prewarmTrip(trip, signal, currentIds.has(trip.id) ? photos : undefined)),
+      )
+    }
+    if (currentIds.size > 0) {
+      if (signal?.aborted) return
+      await prunePhotos([...currentIds])
+      void requestPersistentStorage()
+      // Thumbnails first (small, what the grids show), then the full photos.
+      await warmPhotos(
+        photos.map((p) => p.thumbnail_url).filter((u): u is string => !!u),
+        signal,
+      )
+      await warmPhotos(
+        photos.map((p) => p.storage_url),
+        signal,
+      )
     }
     // Data is cached; now warm the map tiles around every stop (best-effort,
     // bounded/throttled, and a no-op without a controlling service worker).
@@ -148,6 +197,18 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
     await warmRegionPlaces(points, signal)
   } catch {
     // Couldn't even list trips (offline / transient) — nothing to pre-warm.
+  }
+}
+
+// requestPersistentStorage asks the browser not to evict the app's storage
+// under pressure, so the trip's photos are still there offline. Best-effort.
+async function requestPersistentStorage(): Promise<void> {
+  try {
+    if (navigator.storage?.persisted && !(await navigator.storage.persisted())) {
+      await navigator.storage.persist?.()
+    }
+  } catch {
+    // unsupported
   }
 }
 

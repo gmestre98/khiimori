@@ -13,8 +13,10 @@ vi.mock('./api', async (importActual) => {
     fetchBudgetRollup: vi.fn(),
     listCostEntries: vi.fn(),
     fetchJournalEntry: vi.fn(),
+    listPhotos: vi.fn(),
   }
 })
+vi.mock('./photoCache', () => ({ warmPhotos: vi.fn(), prunePhotos: vi.fn() }))
 vi.mock('./dayRouteCache', () => ({ warmDayRoute: vi.fn() }))
 vi.mock('./tilePrefetch', () => ({ prefetchTiles: vi.fn() }))
 vi.mock('./regionPlaces', () => ({ warmRegionPlaces: vi.fn() }))
@@ -23,6 +25,7 @@ import * as api from './api'
 import { warmDayRoute } from './dayRouteCache'
 import { prefetchTiles } from './tilePrefetch'
 import { warmRegionPlaces } from './regionPlaces'
+import { prunePhotos, warmPhotos } from './photoCache'
 import { prefetchAllTripsForOffline, resetPrefetchForTest } from './offlinePrefetch'
 
 const fetchTrips = vi.mocked(api.fetchTrips)
@@ -180,5 +183,54 @@ describe('prefetchAllTripsForOffline', () => {
   it('does not throw when the trips listing itself fails', async () => {
     fetchTrips.mockRejectedValue(new Error('offline'))
     await expect(prefetchAllTripsForOffline()).resolves.toBeUndefined()
+  })
+})
+
+describe('current trip photos', () => {
+  it('stores the current trip’s thumbnails then full photos, and prunes others', async () => {
+    const current = trip('cur', '2026-06-01', '2026-06-02')
+    const past = trip('old', '2025-01-01', '2025-01-01')
+    fetchTrips.mockResolvedValue({ current: [current], upcoming: [], past: [past] })
+    fetchJournalEntry.mockImplementation(async (_t, dayId) => ({
+      id: 'e',
+      day_id: dayId,
+      author_id: 'u',
+      body: 'x',
+      created_at: '',
+      updated_at: '',
+    }))
+    vi.mocked(api.listPhotos).mockImplementation(async (tripId, dayId) => [
+      {
+        id: `${tripId}-${dayId}`,
+        journal_entry_id: 'e',
+        storage_url: `https://storage.googleapis.com/b/trips/${tripId}/${dayId}?sig=1`,
+        thumbnail_url: `https://storage.googleapis.com/b/trips/${tripId}/${dayId}_thumb?sig=1`,
+        caption: '',
+        size_bytes: 1,
+        created_at: '',
+      },
+    ])
+    await prefetchAllTripsForOffline()
+    // Photo lists only for the current trip.
+    expect(vi.mocked(api.listPhotos).mock.calls.every(([t]) => t === 'cur')).toBe(true)
+    expect(vi.mocked(api.listPhotos)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(prunePhotos)).toHaveBeenCalledWith(['cur'])
+    const calls = vi.mocked(warmPhotos).mock.calls.map(([urls]) => urls)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].every((u) => u.includes('_thumb'))).toBe(true)
+    expect(calls[1]).toHaveLength(2)
+    expect(calls[1].some((u) => u.includes('_thumb'))).toBe(false)
+  })
+
+  it('stores no photos when there is no current trip', async () => {
+    fetchTrips.mockResolvedValue({
+      current: [],
+      upcoming: [],
+      past: [trip('old', '2025-01-01', '2025-01-01')],
+    })
+    await prefetchAllTripsForOffline()
+    expect(vi.mocked(api.listPhotos)).not.toHaveBeenCalled()
+    expect(vi.mocked(warmPhotos)).not.toHaveBeenCalled()
+    expect(vi.mocked(prunePhotos)).not.toHaveBeenCalled()
   })
 })

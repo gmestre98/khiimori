@@ -7,6 +7,7 @@ import * as gcp from '@pulumi/gcp'
 import * as pulumi from '@pulumi/pulumi'
 import { project, region } from './config'
 import { storageApi } from './services'
+import { hostingSiteId, hostingUrl } from './hosting'
 
 const cfg = new pulumi.Config()
 
@@ -34,6 +35,19 @@ export const mediaBucket = new gcp.storage.Bucket(
     // them. Object versioning is intentionally OFF — media is large and the
     // app is the source of truth, so versioning would add storage cost for no
     // v1 benefit (PRD §8.1); flip it on here if soft-delete is ever needed.
+    // CORS lets the web app read photo bytes through signed links (GET only) so
+    // it can keep the current trip's photos on the phone for offline use. The
+    // bucket stays private: a signed link is still required for every read.
+    cors: [
+      {
+        origins: pulumi
+          .all([hostingUrl, hostingSiteId])
+          .apply(([url, site]) => [url, `https://${site}.firebaseapp.com`]),
+        methods: ['GET', 'HEAD'],
+        responseHeaders: ['Content-Type', 'Content-Length'],
+        maxAgeSeconds: 3600,
+      },
+    ],
     lifecycleRules: [
       {
         action: { type: 'AbortIncompleteMultipartUpload' },
