@@ -127,6 +127,13 @@ export function describeQueued(
         detail: p.file instanceof File ? p.file.name : undefined,
         file: p.file instanceof File ? p.file : undefined,
       }
+    case 'deletePhoto':
+      return {
+        ...base,
+        area: 'Photo',
+        text: 'Deleted a photo',
+        detail: day(p.dayId) ?? undefined,
+      }
     case 'createPackingItem':
       return { ...base, area: 'Packing', text: `Added ${quote(input.label)}` }
     case 'updatePackingItem':

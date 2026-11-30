@@ -70,6 +70,17 @@ export async function pendingPhotos(
     .map((m) => ({ id: m.id, file: (m.payload as PhotoUploadPayload).file }))
 }
 
+// pendingPhotoDeletes is the set of photo ids deleted on the phone and not yet
+// on the server, so the grid keeps them hidden (after a refresh too).
+export async function pendingPhotoDeletes(tripId: string, dayId: string): Promise<Set<string>> {
+  const all = await queued()
+  return new Set(
+    all
+      .filter((m) => isFor(m, 'deletePhoto', tripId, dayId))
+      .map((m) => String((m.payload as { photoId?: unknown }).photoId)),
+  )
+}
+
 // mergeBodies keeps the server's text and adds what was written offline after
 // it, unless the offline text already starts with it.
 export function mergeBodies(server: string, typed: string): string {

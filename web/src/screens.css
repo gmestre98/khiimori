@@ -3684,3 +3684,43 @@ button.bk-chip {
   font-size: 26px;
   line-height: 30px;
 }
+
+/* Photo delete: findable on phones (no hover there), asked in the viewer. */
+@media (hover: none) {
+  .photo-thumb-delete {
+    opacity: 1;
+    width: 28px;
+    height: 28px;
+    top: 4px;
+    right: 4px;
+    font-size: 13px;
+  }
+}
+.photo-lightbox-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.photo-lightbox-btn--danger {
+  border-color: #f0a584;
+  background: #9a3b1a;
+}
+.photo-lightbox-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  font-size: 15px;
+  text-align: center;
+}
+.photo-lightbox-confirm-btns {
+  display: flex;
+  gap: 10px;
+}

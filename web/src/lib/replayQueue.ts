@@ -320,6 +320,15 @@ async function dispatch(m: QueuedMutation): Promise<void> {
       await api.uploadPhoto(tripId, dayId, file, caption)
       return
     }
+    case 'deletePhoto': {
+      const { tripId, dayId, photoId } = p as unknown as {
+        tripId: string
+        dayId: string
+        photoId: string
+      }
+      await api.deletePhoto(tripId, dayId, photoId)
+      return
+    }
     case 'createPackingItem': {
       const { tripId, input } = p as unknown as CreatePackingItemPayload
       await api.createPackingItem(tripId, input)
