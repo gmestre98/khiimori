@@ -16,6 +16,7 @@ import { cacheKeys } from '../lib/cacheKeys'
 import { PreviewImage } from './PreviewImage'
 import { deletePhotoOrQueue } from './photoDelete'
 import { rememberPhoto } from '../lib/photoCache'
+import { reconcilePhotos } from './photoList'
 
 // PhotoLightbox renders a single photo full-screen with caption. Exported so the
 // trip Journal subtab's travelogue can reuse the same viewer for its thumbnails.
@@ -315,13 +316,23 @@ export function PhotoGrid({
     const controller = new AbortController()
     let done = false
     loadedRef.current = false
-    void readCache<Photo[]>(cacheKeys.photos(tripId, dayId)).then((cached) => {
-      if (!done && cached && !loadedRef.current) setPhotos(cached.data)
-    })
+    // The phone's list shows at once; the server's list is then compared with it
+    // and only what changed is swapped in (see reconcilePhotos) — so unchanged
+    // photos keep their links and don't load again. Offline, the phone's list
+    // simply stays.
+    const onPhone = readCache<Photo[]>(cacheKeys.photos(tripId, dayId)).then(
+      (cached) => {
+        if (!done && cached && !loadedRef.current) setPhotos(cached.data)
+        return cached?.data
+      },
+      () => undefined,
+    )
     listPhotos(tripId, dayId, controller.signal)
-      .then((ps) => {
+      .then(async (fresh) => {
+        const shown = await reconcilePhotos(await onPhone, fresh)
+        if (done) return
         loadedRef.current = true
-        setPhotos(ps)
+        setPhotos((prev) => (shown === prev ? prev : shown))
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return

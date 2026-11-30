@@ -180,4 +180,43 @@ describe('TripJournalPage', () => {
     expect(queued.map((m) => m.kind)).toEqual(['deletePhoto'])
     online.mockRestore()
   })
+
+  it('shows what the phone has kept when there is no connection', async () => {
+    const { writeCache } = await import('../lib/resourceCache')
+    const { cacheKeys } = await import('../lib/cacheKeys')
+    await writeCache(cacheKeys.day('trip-1', '2026-06-01'), makeDay('2026-06-01', 0))
+    await writeCache(cacheKeys.day('trip-1', '2026-06-02'), makeDay('2026-06-02', 1))
+    await writeCache(cacheKeys.journal('trip-1', 'day-0'), {
+      id: 'e',
+      day_id: 'day-0',
+      author_id: 'u',
+      body: 'Kept on the phone.',
+      created_at: '',
+      updated_at: '',
+    })
+    await writeCache(cacheKeys.photos('trip-1', 'day-0'), [
+      {
+        id: 'ph1',
+        journal_entry_id: 'e',
+        storage_url: 'https://x/a.jpg',
+        thumbnail_url: 'https://x/a_t.jpg',
+        caption: 'Ferry',
+        size_bytes: 1,
+        created_at: '',
+      },
+    ])
+    const offline = new TypeError('Failed to fetch')
+    vi.mocked(api.fetchDay).mockRejectedValue(offline)
+    vi.mocked(api.fetchJournalEntry).mockRejectedValue(offline)
+    vi.mocked(api.listPhotos).mockRejectedValue(offline)
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <TripJournalPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Kept on the phone.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Photos' }))
+    expect(screen.getByRole('button', { name: 'Photo: Ferry' })).toBeInTheDocument()
+  })
 })

@@ -156,6 +156,52 @@ describe('offline photos', () => {
     render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
     expect(await screen.findByRole('button', { name: 'View photo: Ngor' })).toBeVisible()
   })
+
+  it('keeps the saved photo links when the server’s list is unchanged', async () => {
+    const { writeCache } = await import('../lib/resourceCache')
+    const { cacheKeys } = await import('../lib/cacheKeys')
+    const saved = {
+      id: 'p1',
+      journal_entry_id: 'e1',
+      storage_url: 'https://x/full.jpg?sig=old',
+      thumbnail_url: 'https://x/thumb.jpg?sig=old',
+      caption: 'Ngor',
+      size_bytes: 1,
+      created_at: '',
+    } as Photo
+    await writeCache(cacheKeys.photos('trip-1', 'day-1'), [saved])
+    vi.mocked(api.listPhotos).mockResolvedValue([
+      {
+        ...saved,
+        storage_url: 'https://x/full.jpg?sig=new',
+        thumbnail_url: 'https://x/thumb.jpg?sig=new',
+      },
+    ])
+    const { container } = render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await screen.findByRole('button', { name: 'View photo: Ngor' })
+    await waitFor(() => expect(api.listPhotos).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    const img = container.querySelector('img:not([aria-hidden])') as HTMLImageElement
+    expect(img.getAttribute('src')).toBe('https://x/thumb.jpg?sig=old')
+  })
+
+  it('shows a changed caption from the server', async () => {
+    const { writeCache } = await import('../lib/resourceCache')
+    const { cacheKeys } = await import('../lib/cacheKeys')
+    const saved = {
+      id: 'p1',
+      journal_entry_id: 'e1',
+      storage_url: 'https://x/full.jpg?sig=old',
+      thumbnail_url: 'https://x/thumb.jpg?sig=old',
+      caption: 'Ngor',
+      size_bytes: 1,
+      created_at: '',
+    } as Photo
+    await writeCache(cacheKeys.photos('trip-1', 'day-1'), [saved])
+    vi.mocked(api.listPhotos).mockResolvedValue([{ ...saved, caption: 'Ngor island' }])
+    render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    expect(await screen.findByRole('button', { name: 'View photo: Ngor island' })).toBeVisible()
+  })
 })
 
 describe('deleting photos', () => {
