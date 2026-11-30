@@ -6,6 +6,8 @@ import { cacheKeys } from '../lib/cacheKeys'
 import { CacheStatus } from '../components/CacheStatus'
 import { Icon } from '../components/ui/Icon'
 import { ExportDialog } from './ExportDialog'
+import { WaitingToSync } from './WaitingToSync'
+import { useTripQueue } from './syncQueue'
 import { buildDayMetas, useTripDays, type DayMeta } from './tripDays'
 import { tripDayCount } from '../lib/format'
 import { countryColor } from '../design/countries'
@@ -83,8 +85,19 @@ function ShareButton({ trip }: { trip: Trip }) {
   )
 }
 
-// TripMenu is the trip's ⋯ overflow menu: edit and export.
-function TripMenu({ trip, onExport }: { trip: Trip; onExport: () => void }) {
+// TripMenu is the trip's ⋯ overflow menu: edit, export, and what's still
+// waiting to sync from this phone (with a count when anything is).
+function TripMenu({
+  trip,
+  onExport,
+  onWaiting,
+  waiting,
+}: {
+  trip: Trip
+  onExport: () => void
+  onWaiting: () => void
+  waiting: number
+}) {
   const ref = useRef<HTMLDetailsElement>(null)
   // Close on outside click / Escape.
   useEffect(() => {
@@ -109,10 +122,11 @@ function TripMenu({ trip, onExport }: { trip: Trip; onExport: () => void }) {
   return (
     <details className="fg-menu" ref={ref}>
       <summary
-        className="fg-icon-btn fg-icon-btn--outline"
-        aria-label={`More actions for ${trip.name}`}
+        className="fg-icon-btn fg-icon-btn--outline trip-menu-btn"
+        aria-label={`More actions for ${trip.name}${waiting > 0 ? ` — ${waiting} waiting to sync` : ''}`}
       >
         <Icon name="more" size={18} />
+        {waiting > 0 && <span className="trip-menu-dot" aria-hidden="true" />}
       </summary>
       <div className="fg-menu-list">
         <Link
@@ -133,6 +147,21 @@ function TripMenu({ trip, onExport }: { trip: Trip; onExport: () => void }) {
           aria-label={`Export ${trip.name} to Google Docs`}
         >
           Export…
+        </button>
+        <button
+          type="button"
+          className="fg-menu-item trip-menu-sync"
+          onClick={() => {
+            if (ref.current) ref.current.open = false
+            onWaiting()
+          }}
+        >
+          Waiting to sync
+          <span
+            className={waiting > 0 ? 'trip-menu-count' : 'trip-menu-count trip-menu-count--zero'}
+          >
+            {waiting}
+          </span>
         </button>
       </div>
     </details>
@@ -361,6 +390,15 @@ function TripShellBody({
   // the backlog have their own compact headers on phones.
   const onDay = !!dateParam
   const onBacklog = location.pathname.endsWith('/backlog')
+  const queue = useTripQueue(trip.id)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const dayLabel = (dayId: string): string | null => {
+    const m = metas?.find((x) => x.day?.id === dayId)
+    if (!m) return null
+    const d = new Date(`${m.date}T12:00:00`)
+    const when = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+    return m.title ? `${when} · ${m.title}` : when
+  }
 
   return (
     <div className="trip-shell" data-screen={onDay ? 'day' : onBacklog ? 'backlog' : 'section'}>
@@ -372,7 +410,15 @@ function TripShellBody({
           </Link>
           <div className="trip-header-actions">
             <ShareButton trip={trip} />
-            <TripMenu trip={trip} onExport={onExport} />
+            <TripMenu
+              trip={trip}
+              onExport={onExport}
+              onWaiting={() => {
+                queue.refresh()
+                setSyncOpen(true)
+              }}
+              waiting={queue.items.length}
+            />
           </div>
         </div>
         <div className="trip-header-titles">
@@ -385,6 +431,15 @@ function TripShellBody({
       </header>
       {exportOpen && (
         <ExportDialog tripId={trip.id} tripName={trip.name} open onClose={onExportClose} />
+      )}
+      {syncOpen && (
+        <WaitingToSync
+          open
+          onClose={() => setSyncOpen(false)}
+          items={queue.items}
+          onChanged={queue.refresh}
+          dayLabel={dayLabel}
+        />
       )}
       {metas && (onDay || location.pathname.endsWith('/plan')) && (
         <DayStrip

@@ -81,6 +81,8 @@ vi.mock('../lib/api', async (importOriginal) => {
 
 vi.mock('../lib/mutationQueue', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
+  getAll: async () => [],
+  remove: async () => undefined,
 }))
 
 function makeAuthCtx(profile: api.Profile): AuthContextValue {
