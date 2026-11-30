@@ -3515,3 +3515,172 @@ button.bk-chip {
   line-height: 18px;
   color: var(--muted);
 }
+
+/* Trip menu: "Waiting to sync" with a count, and a dot on ⋯ when anything waits. */
+.trip-menu-btn {
+  position: relative;
+}
+.trip-menu-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.trip-menu-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.trip-menu-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-tint);
+  color: var(--warn-ink);
+  font-family: var(--font-label);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+}
+.trip-menu-count--zero {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+/* The "Waiting to sync" sheet. */
+.sync-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sync-list-intro,
+.sync-list-empty {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-2);
+}
+.sync-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sync-list-offline,
+.sync-list-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sync-list-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+}
+.sync-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 8px 12px 14px;
+  border-top: 1px solid var(--line-2);
+}
+.sync-row:first-child {
+  border-top: 0;
+}
+.sync-row-area {
+  flex: none;
+  min-width: 64px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-family: var(--font-label);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+}
+.sync-row-area--inline {
+  min-width: 0;
+  margin-right: 6px;
+}
+.sync-row-thumb {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.sync-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sync-row-text {
+  font-size: 15px;
+  font-weight: var(--fw-semi);
+  color: var(--ink);
+}
+.sync-row-detail {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.sync-row-when {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sync-row-discard {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+.sync-row-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.sync-row-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sync-row-btn--danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.sync-list-title {
+  margin: 0;
+  padding-right: 48px;
+  font-family: var(--font-display);
+  font-weight: var(--fw-display);
+  font-size: 26px;
+  line-height: 30px;
+}
