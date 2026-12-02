@@ -3840,3 +3840,11 @@ button.bk-chip {
   font-size: 13px;
   color: var(--text-secondary);
 }
+
+.photo-lightbox-waiting {
+  flex: none;
+  margin: 0;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  text-align: center;
+}

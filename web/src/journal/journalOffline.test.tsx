@@ -123,6 +123,28 @@ describe('offline journal text', () => {
 })
 
 describe('offline photos', () => {
+  it('opens a photo waiting to upload in the viewer, and can drop it there', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:waiting', revokeObjectURL: () => {} }),
+    )
+    vi.mocked(api.uploadPhoto).mockRejectedValue(new TypeError('Failed to fetch'))
+    render(<PhotoGrid tripId="trip-1" dayId="day-1" />)
+    await user.upload(
+      screen.getByLabelText('Attach photos'),
+      new File(['img'], 'ngor.jpg', { type: 'image/jpeg' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'View photo waiting to upload' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.querySelector('img:not([aria-hidden])')).toHaveAttribute('src', 'blob:waiting')
+    expect(screen.getByText('Waiting to upload — kept on this phone')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Delete photo' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(async () => expect(await getAll()).toHaveLength(0))
+    await waitFor(() => expect(screen.queryByText('Waiting to upload')).not.toBeInTheDocument())
+  })
+
   it('keeps a photo on the phone when the upload fails and shows it as waiting', async () => {
     const user = userEvent.setup()
     vi.stubGlobal(

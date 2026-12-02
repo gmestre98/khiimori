@@ -29,6 +29,7 @@ export function PhotoLightbox({
   confirmFirst = false,
   photos,
   onNavigate,
+  waitingIds,
 }: {
   photo: Photo
   onClose: () => void
@@ -38,6 +39,8 @@ export function PhotoLightbox({
   // left/right, the arrow keys, or the ‹ › buttons (shown where there's a mouse).
   photos?: Photo[]
   onNavigate?: (photo: Photo) => void
+  // waitingIds marks photos still on the phone only (not uploaded yet).
+  waitingIds?: Set<string>
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(true, dialogRef)
@@ -187,6 +190,9 @@ export function PhotoLightbox({
           )}
         </div>
         {photo.caption && <p className="photo-lightbox-caption">{photo.caption}</p>}
+        {waitingIds?.has(photo.id) && (
+          <p className="photo-lightbox-waiting">Waiting to upload — kept on this phone</p>
+        )}
         {onDelete &&
           (confirming ? (
             <div className="photo-lightbox-confirm" role="group" aria-label="Delete this photo?">
@@ -479,6 +485,19 @@ export function PhotoGrid({
   }
 
   const shown = photos.filter((p) => !deletedIds.has(p.id))
+  // Photos waiting to upload open in the viewer too (from the file on the
+  // phone), after the uploaded ones — swipe moves across both.
+  const waitingPhotos: Photo[] = waiting.map((w) => ({
+    id: w.id,
+    journal_entry_id: '',
+    storage_url: w.url,
+    thumbnail_url: '',
+    caption: '',
+    size_bytes: 0,
+    created_at: '',
+  }))
+  const waitingIds = new Set(waiting.map((w) => w.id))
+  const viewable = [...shown, ...waitingPhotos]
 
   async function removeWaiting(id: string) {
     await remove(id)
@@ -508,7 +527,16 @@ export function PhotoGrid({
           ))}
           {waiting.map((w) => (
             <div key={w.id} className="photo-thumb photo-thumb--waiting">
-              <img src={w.url} alt="" className="photo-thumb-img photo-thumb-img--loaded" />
+              <button
+                type="button"
+                className="photo-thumb-btn"
+                aria-label="View photo waiting to upload"
+                onClick={() =>
+                  setLightbox({ photo: waitingPhotos.find((p) => p.id === w.id)!, confirm: false })
+                }
+              >
+                <img src={w.url} alt="" className="photo-thumb-img photo-thumb-img--loaded" />
+              </button>
               <span className="photo-waiting-badge">Waiting to upload</span>
               {!readOnly && (
                 <button
@@ -565,10 +593,21 @@ export function PhotoGrid({
           key={`${lightbox.photo.id}-${lightbox.confirm}`}
           photo={lightbox.photo}
           confirmFirst={lightbox.confirm}
-          photos={shown}
+          photos={viewable}
+          waitingIds={waitingIds}
           onNavigate={(p) => setLightbox({ photo: p, confirm: false })}
           onClose={() => setLightbox(null)}
-          onDelete={readOnly ? undefined : () => void handleDelete(lightbox.photo)}
+          onDelete={
+            readOnly
+              ? undefined
+              : () => {
+                  const p = lightbox.photo
+                  if (waitingIds.has(p.id)) {
+                    setLightbox(null)
+                    void removeWaiting(p.id)
+                  } else void handleDelete(p)
+                }
+          }
         />
       )}
     </div>

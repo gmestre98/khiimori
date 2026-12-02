@@ -4,7 +4,10 @@ import type { Day, Photo, Trip } from '../lib/api'
 import { PreviewImage } from '../journal/PreviewImage'
 import { PhotoLightbox } from '../journal/PhotoGrid'
 import { deletePhotoOrQueue } from '../journal/photoDelete'
-import { pendingPhotoDeletes } from '../journal/journalQueue'
+import { pendingPhotoDeletes, pendingPhotos } from '../journal/journalQueue'
+import { remove } from '../lib/mutationQueue'
+import { QUEUED_EVENT } from '../lib/offlineWrite'
+import { SYNCED_EVENT } from '../lib/replayQueue'
 import { DateBox } from '../components/ui/DateBox'
 import { buildDayMetas, type DayMeta } from './tripDays'
 import { hasContent, type DaySummary } from './travelogue'
@@ -141,9 +144,62 @@ export function TripTravelogue({
     }
   }, [trip.id, summaries])
 
-  const visible = summaries.map((s) =>
-    removed.size ? { ...s, photos: s.photos.filter((p) => !removed.has(p.id)) } : s,
-  )
+  // Photos added offline and still waiting to upload, shown from the files on
+  // the phone (object URLs, released when the list changes or the page closes).
+  const [waiting, setWaiting] = useState<Map<string, Photo[]>>(new Map())
+  const [waitingKey, setWaitingKey] = useState(0)
+  useEffect(() => {
+    const bump = () => setWaitingKey((k) => k + 1)
+    window.addEventListener(QUEUED_EVENT, bump)
+    window.addEventListener(SYNCED_EVENT, bump)
+    return () => {
+      window.removeEventListener(QUEUED_EVENT, bump)
+      window.removeEventListener(SYNCED_EVENT, bump)
+    }
+  }, [])
+  useEffect(() => {
+    let alive = true
+    let urls: string[] = []
+    void Promise.all(summaries.map((s) => pendingPhotos(trip.id, s.day.id))).then(
+      (lists) => {
+        if (!alive) return
+        const next = new Map<string, Photo[]>()
+        lists.forEach((list, i) => {
+          if (!list.length) return
+          next.set(
+            summaries[i].day.id,
+            list.map((w) => {
+              const url = URL.createObjectURL(w.file)
+              urls.push(url)
+              return {
+                id: w.id,
+                journal_entry_id: '',
+                storage_url: url,
+                thumbnail_url: '',
+                caption: '',
+                size_bytes: 0,
+                created_at: '',
+              }
+            }),
+          )
+        })
+        setWaiting(next)
+      },
+      () => {},
+    )
+    return () => {
+      alive = false
+      urls.forEach((u) => URL.revokeObjectURL(u))
+      urls = []
+    }
+  }, [trip.id, summaries, waitingKey])
+  const waitingIds = new Set([...waiting.values()].flat().map((p) => p.id))
+
+  const visible = summaries.map((s) => {
+    const kept = removed.size ? s.photos.filter((p) => !removed.has(p.id)) : s.photos
+    const extra = waiting.get(s.day.id)
+    return kept === s.photos && !extra ? s : { ...s, photos: extra ? [...kept, ...extra] : kept }
+  })
   const metas = buildDayMetas(
     visible.map((s) => s.date),
     visible.map((s) => s.day),
@@ -155,6 +211,12 @@ export function TripTravelogue({
   async function handleDelete(photo: Photo, dayId: string) {
     setLightbox(null)
     setDeleteError(null)
+    if (waitingIds.has(photo.id)) {
+      // Not uploaded yet: just drop it from the phone's queue.
+      await remove(photo.id).catch(() => {})
+      setWaitingKey((k) => k + 1)
+      return
+    }
     setRemoved((prev) => new Set(prev).add(photo.id))
     try {
       await deletePhotoOrQueue(trip.id, dayId, photo.id)
@@ -243,6 +305,7 @@ export function TripTravelogue({
           key={lightbox.photo.id}
           photo={lightbox.photo}
           photos={allPhotos.map((a) => a.photo)}
+          waitingIds={waitingIds}
           onNavigate={(p) => {
             const hit = allPhotos.find((a) => a.photo.id === p.id)
             if (hit) setLightbox(hit)
