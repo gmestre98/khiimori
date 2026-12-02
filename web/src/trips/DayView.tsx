@@ -16,6 +16,7 @@ import {
 import { enqueue } from '../lib/mutationQueue'
 import { useIsOnline } from '../lib/useIsOnline'
 import { readCache, writeCache } from '../lib/resourceCache'
+import { withPendingPlanChanges } from './pendingPlan'
 import { cacheKeys } from '../lib/cacheKeys'
 import { CacheStatus } from '../components/CacheStatus'
 import { Icon, type IconName } from '../components/ui/Icon'
@@ -992,23 +993,25 @@ export function DayView({ variant = 'plan' }: { variant?: DayVariant } = {}) {
         setSeededFromCache(true)
       }
       setRevalidating(true)
-      return fetchDay(tripId, date, controller.signal).then(
-        (d) => {
-          if (done) return
-          setDay(d)
-          setPlanItems(d.plan_items)
-          setSeededFromCache(false)
-          setRevalidating(false)
-          void writeCache(key, d)
-        },
-        (err: unknown) => {
-          if (done) return
-          setRevalidating(false)
-          if (err instanceof DOMException && err.name === 'AbortError') return
-          if (err instanceof UnauthorizedError) return
-          if (!hasCache) setFetchError({ date, msg: 'Could not load day.' })
-        },
-      )
+      return fetchDay(tripId, date, controller.signal)
+        .then((d) => withPendingPlanChanges(d, tripId))
+        .then(
+          (d) => {
+            if (done) return
+            setDay(d)
+            setPlanItems(d.plan_items)
+            setSeededFromCache(false)
+            setRevalidating(false)
+            void writeCache(key, d)
+          },
+          (err: unknown) => {
+            if (done) return
+            setRevalidating(false)
+            if (err instanceof DOMException && err.name === 'AbortError') return
+            if (err instanceof UnauthorizedError) return
+            if (!hasCache) setFetchError({ date, msg: 'Could not load day.' })
+          },
+        )
     })
     return () => {
       done = true
