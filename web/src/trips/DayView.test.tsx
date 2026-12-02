@@ -6,7 +6,7 @@ import { DayView } from './DayView'
 import { packageTestReset } from './packages'
 import * as api from '../lib/api'
 import type { Day, PlanItem, Stay, Trip } from '../lib/api'
-import { enqueue } from '../lib/mutationQueue'
+import { enqueue, getAll } from '../lib/mutationQueue'
 import { readCache, writeCache } from '../lib/resourceCache'
 import { cacheKeys } from '../lib/cacheKeys'
 
@@ -105,6 +105,7 @@ vi.mock('./useTripShell', () => ({
 // only assert DayView routes an offline add through it, so a stub is enough.
 vi.mock('../lib/mutationQueue', () => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
+  getAll: vi.fn(async () => []),
 }))
 
 function renderDayView(date = '2026-06-01', tripId = 'trip-1') {
@@ -1286,6 +1287,24 @@ describe('DayView', () => {
       await waitFor(() =>
         expect(api.setPlanItemStatus).toHaveBeenLastCalledWith('trip-1', 'item-1', 'planned'),
       )
+    })
+
+    it('keeps an item ticked done while its change waits to sync', async () => {
+      // Offline, the reload comes back from the old copy (still "planned"); the
+      // waiting change must win so the tick doesn't disappear.
+      const item = makePlanItem({ title: 'Visit museum', status: 'planned' })
+      vi.mocked(api.fetchDay).mockResolvedValue(makeDay({ plan_items: [item] }))
+      vi.mocked(getAll).mockResolvedValueOnce([
+        {
+          id: 'm1',
+          kind: 'setPlanItemStatus',
+          payload: { tripId: 'trip-1', itemId: 'item-1', status: 'done' },
+          seq: 1,
+        } as never,
+      ])
+      renderDayView()
+      const ticked = await screen.findAllByRole('button', { name: 'Mark not done: Visit museum' })
+      expect(ticked[0]).toHaveAttribute('aria-pressed', 'true')
     })
 
     it('ticks done offline: queues the status write, no server call, persists to cache', async () => {

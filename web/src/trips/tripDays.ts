@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { UnauthorizedError, datesInRange, fetchDay, type Day, type Trip } from '../lib/api'
 import { readCache, writeCache } from '../lib/resourceCache'
+import { withPendingPlanChanges } from './pendingPlan'
 import { cacheKeys } from '../lib/cacheKeys'
 import { countryColor, NO_COUNTRY_COLOR } from '../design/countries'
 import { coversDay } from './stayCoverage'
@@ -204,7 +205,13 @@ export function useTripDays(trip: Trip, refreshKey?: string, enabled = true): Tr
       const fromCache = cached.map((c) => c?.data ?? null)
       const full = fromCache.every(Boolean)
       if (fromCache.some(Boolean)) setDays(fromCache)
-      return Promise.all(ds.map((d) => fetchDay(trip.id, d, controller.signal)))
+      return Promise.all(
+        ds.map((d) =>
+          fetchDay(trip.id, d, controller.signal).then((day) =>
+            withPendingPlanChanges(day, trip.id),
+          ),
+        ),
+      )
         .then((loaded) => {
           if (done) return
           setDays(loaded)

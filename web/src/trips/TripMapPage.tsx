@@ -8,6 +8,7 @@ import {
   type LatLng,
   type Stay,
 } from '../lib/api'
+import { withPendingPlanChanges } from './pendingPlan'
 import { loadDayRoute } from '../lib/dayRouteCache'
 import { euroWhole, localToday } from '../lib/format'
 import { countryColor, NO_COUNTRY_COLOR } from '../design/countries'
@@ -50,7 +51,7 @@ async function loadDay(
   order: ItemOrder,
   signal: AbortSignal,
 ): Promise<DayEntry> {
-  const day = await fetchDay(tripId, date, signal)
+  const day = await withPendingPlanChanges(await fetchDay(tripId, date, signal), tripId)
   const items = collectLocatedItems(day, order)
   const locations = collectLocations(day, order)
   const base: DayEntry = { date, index, day, items, waypoints: [], status: 'no-places' }
