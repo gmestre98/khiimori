@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { localToday } from '../lib/format'
 import { Icon } from '../components/ui/Icon'
 import { buildDayMetas } from './tripDays'
+import { AskSomeone } from '../people/PeopleViews'
 import { TripTravelogue } from './TripTravelogue'
 import { hasContent, useTravelogue } from './travelogue'
 import { useTripShell } from './useTripShell'
@@ -59,6 +60,7 @@ export function TripJournalPage() {
         summaries.map((s) => s.day),
       )
     : null
+  const targetDay = summaries?.find((s) => s.date === target)?.day ?? null
   const writtenCount = summaries ? summaries.filter(hasContent).length : 0
   const startLabel = new Date(trip.start_date + 'T00:00:00').toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -135,6 +137,19 @@ export function TripJournalPage() {
         <Icon name="camera" size={18} />
         Add photos or write about {target === today ? 'today' : 'a day'}
       </Link>
+      {targetDay && (
+        <div className="journal-ask">
+          <AskSomeone
+            tripId={trip.id}
+            day={targetDay}
+            hint={
+              target === today
+                ? 'Hands them a clean page for today. The rest of your trip stays locked.'
+                : `Hands them a clean page for ${new Date(target + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}. The rest of your trip stays locked.`
+            }
+          />
+        </div>
+      )}
 
       {error ? (
         <p role="alert" className="fg-error">
