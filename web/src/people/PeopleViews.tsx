@@ -118,6 +118,44 @@ function useOwnerFirstName(): string {
   return (auth?.user?.name ?? '').trim().split(/\s+/)[0] ?? ''
 }
 
+// AskSomeone is the "Ask someone to write" button: it hands the phone over to
+// write on `day` (the guest screen). hint says which day the page is for.
+export function AskSomeone({
+  tripId,
+  day,
+  hint = 'Hands them a clean page for this day. The rest of your trip stays locked.',
+}: {
+  tripId: string
+  day: Day
+  hint?: string
+}) {
+  const [guest, setGuest] = useState(false)
+  const owner = useOwnerFirstName()
+  const meta = buildDayMetas([day.date], [day])[0]
+  return (
+    <>
+      <button type="button" className="people-ask" onClick={() => setGuest(true)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+        Ask someone to write
+      </button>
+      <p className="people-ask-hint">{hint}</p>
+      {guest && (
+        <GuestMode
+          tripId={tripId}
+          dayId={day.id}
+          place={meta.place}
+          dateLabel={shortDate(day.date)}
+          ownerName={owner}
+          onClose={() => setGuest(false)}
+        />
+      )}
+    </>
+  )
+}
+
 // DayPeople sits under a day's journal: that day's notes and the button that
 // hands the phone over.
 export function DayPeople({
@@ -130,11 +168,8 @@ export function DayPeople({
   canEdit: boolean
 }) {
   const { notes } = usePeople(tripId)
-  const [guest, setGuest] = useState(false)
   const [open, setOpen] = useState<ShownNote | null>(null)
-  const owner = useOwnerFirstName()
   const mine = (notes ?? []).filter((n) => n.day_id === day.id)
-  const meta = buildDayMetas([day.date], [day])[0]
 
   return (
     <section className="day-people" aria-label="People you met">
@@ -148,30 +183,7 @@ export function DayPeople({
           </div>
         </>
       )}
-      {canEdit && (
-        <>
-          <button type="button" className="people-ask" onClick={() => setGuest(true)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
-            Ask someone to write
-          </button>
-          <p className="people-ask-hint">
-            Hands them a clean page for this day. The rest of your trip stays locked.
-          </p>
-        </>
-      )}
-      {guest && (
-        <GuestMode
-          tripId={tripId}
-          dayId={day.id}
-          place={meta.place}
-          dateLabel={shortDate(day.date)}
-          ownerName={owner}
-          onClose={() => setGuest(false)}
-        />
-      )}
+      {canEdit && <AskSomeone tripId={tripId} day={day} />}
       {open && (
         <PeopleNoteSheet
           tripId={tripId}

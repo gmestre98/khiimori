@@ -219,4 +219,16 @@ describe('TripJournalPage', () => {
     await user.click(screen.getByRole('button', { name: 'Photos' }))
     expect(screen.getByRole('button', { name: 'Photo: Ferry' })).toBeInTheDocument()
   })
+
+  it('offers "Ask someone to write" for the shortcut day', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <TripJournalPage />
+      </MemoryRouter>,
+    )
+    await screen.findByText('1 of 2 days written')
+    await user.click(screen.getByRole('button', { name: 'Ask someone to write' }))
+    expect(screen.getByRole('dialog', { name: 'Write a note' })).toBeVisible()
+  })
 })
