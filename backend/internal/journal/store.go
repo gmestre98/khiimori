@@ -30,6 +30,20 @@ type journalStore interface {
 	// it belongs to tripID. Returns ErrPhotoNotFound if the photo does not exist
 	// or does not belong to the trip.
 	DeletePhotoForTrip(ctx context.Context, photoID, tripID string) (Photo, error)
+
+	// DayInTrip reports whether dayID is a day of tripID.
+	DayInTrip(ctx context.Context, dayID, tripID string) (bool, error)
+	// GetPeopleNote returns the note with id, or ErrPeopleNoteNotFound.
+	GetPeopleNote(ctx context.Context, id string) (PeopleNote, error)
+	// InsertPeopleNote saves n, idempotently on its id: when a note with that id
+	// already exists in the same trip it is returned with created=false; in
+	// another trip, ErrPeopleNoteConflict.
+	InsertPeopleNote(ctx context.Context, n PeopleNote) (saved PeopleNote, created bool, err error)
+	// ListPeopleNotes returns the trip's notes, oldest first.
+	ListPeopleNotes(ctx context.Context, tripID string) ([]PeopleNote, error)
+	// DeletePeopleNoteForTrip deletes the note if it belongs to tripID and
+	// returns it (for drawing cleanup), else ErrPeopleNoteNotFound.
+	DeletePeopleNoteForTrip(ctx context.Context, id, tripID string) (PeopleNote, error)
 }
 
 // pgxJournalStore is the Postgres-backed journal store.
@@ -237,4 +251,123 @@ func (s *pgxJournalStore) DeletePhotoForTrip(ctx context.Context, photoID, tripI
 		return Photo{}, fmt.Errorf("journal: delete photo: %w", err)
 	}
 	return out, nil
+}
+
+// peopleNoteColumns is the column list every people-note query returns, in
+// scanPeopleNote's order.
+const peopleNoteColumns = `id::text, trip_id::text, day_id::text, body, author_name,
+	author_from, COALESCE(drawing_url, ''), drawing_size, created_by::text, created_at`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanPeopleNote(row rowScanner) (PeopleNote, error) {
+	var n PeopleNote
+	err := row.Scan(&n.ID, &n.TripID, &n.DayID, &n.Body, &n.AuthorName,
+		&n.AuthorFrom, &n.DrawingURL, &n.DrawingSize, &n.CreatedBy, &n.CreatedAt)
+	return n, err
+}
+
+// DayInTrip reports whether dayID is a day of tripID. Ids that aren't UUIDs
+// can't match any row.
+func (s *pgxJournalStore) DayInTrip(ctx context.Context, dayID, tripID string) (bool, error) {
+	if !isUUID(dayID) || !isUUID(tripID) {
+		return false, nil
+	}
+	var ok bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM trip.days WHERE id = $1::uuid AND trip_id = $2::uuid)`,
+		dayID, tripID).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("journal: day in trip: %w", err)
+	}
+	return ok, nil
+}
+
+// GetPeopleNote returns the note with id, or ErrPeopleNoteNotFound.
+func (s *pgxJournalStore) GetPeopleNote(ctx context.Context, id string) (PeopleNote, error) {
+	if !isUUID(id) {
+		return PeopleNote{}, ErrPeopleNoteNotFound
+	}
+	n, err := scanPeopleNote(s.pool.QueryRow(ctx,
+		`SELECT `+peopleNoteColumns+` FROM journal.people_notes WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PeopleNote{}, ErrPeopleNoteNotFound
+	}
+	if err != nil {
+		return PeopleNote{}, fmt.Errorf("journal: get people note: %w", err)
+	}
+	return n, nil
+}
+
+// InsertPeopleNote saves n, idempotently on its id (see journalStore).
+func (s *pgxJournalStore) InsertPeopleNote(ctx context.Context, n PeopleNote) (PeopleNote, bool, error) {
+	const q = `
+		INSERT INTO journal.people_notes
+			(id, trip_id, day_id, body, author_name, author_from, drawing_url, drawing_size, created_by)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''), $8, $9::uuid)
+		ON CONFLICT (id) DO NOTHING
+		RETURNING ` + peopleNoteColumns
+	saved, err := scanPeopleNote(s.pool.QueryRow(ctx, q,
+		n.ID, n.TripID, n.DayID, n.Body, n.AuthorName, n.AuthorFrom,
+		n.DrawingURL, n.DrawingSize, n.CreatedBy))
+	if err == nil {
+		return saved, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return PeopleNote{}, false, fmt.Errorf("journal: insert people note: %w", err)
+	}
+	// The id already exists (a retry that raced the first request).
+	existing, err := s.GetPeopleNote(ctx, n.ID)
+	if err != nil {
+		return PeopleNote{}, false, err
+	}
+	if existing.TripID != n.TripID {
+		return PeopleNote{}, false, ErrPeopleNoteConflict
+	}
+	return existing, false, nil
+}
+
+// ListPeopleNotes returns the trip's notes, oldest first.
+func (s *pgxJournalStore) ListPeopleNotes(ctx context.Context, tripID string) ([]PeopleNote, error) {
+	if !isUUID(tripID) {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+peopleNoteColumns+` FROM journal.people_notes
+		 WHERE trip_id = $1::uuid ORDER BY created_at ASC, id ASC`, tripID)
+	if err != nil {
+		return nil, fmt.Errorf("journal: list people notes: %w", err)
+	}
+	defer rows.Close()
+	var out []PeopleNote
+	for rows.Next() {
+		n, err := scanPeopleNote(rows)
+		if err != nil {
+			return nil, fmt.Errorf("journal: scan people note: %w", err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("journal: list people notes rows: %w", err)
+	}
+	return out, nil
+}
+
+// DeletePeopleNoteForTrip deletes the note if it belongs to tripID.
+func (s *pgxJournalStore) DeletePeopleNoteForTrip(ctx context.Context, id, tripID string) (PeopleNote, error) {
+	if !isUUID(id) || !isUUID(tripID) {
+		return PeopleNote{}, ErrPeopleNoteNotFound
+	}
+	n, err := scanPeopleNote(s.pool.QueryRow(ctx,
+		`DELETE FROM journal.people_notes WHERE id = $1::uuid AND trip_id = $2::uuid
+		 RETURNING `+peopleNoteColumns, id, tripID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PeopleNote{}, ErrPeopleNoteNotFound
+	}
+	if err != nil {
+		return PeopleNote{}, fmt.Errorf("journal: delete people note: %w", err)
+	}
+	return n, nil
 }

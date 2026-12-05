@@ -127,6 +127,19 @@ export function describeQueued(
         detail: p.file instanceof File ? p.file.name : undefined,
         file: p.file instanceof File ? p.file : undefined,
       }
+    case 'createPeopleNote': {
+      const note = (p.note ?? {}) as Record<string, unknown>
+      const who = str(note.name).trim()
+      const body = str(note.body).trim()
+      return {
+        ...base,
+        area: 'People',
+        text: who ? `Note from ${who}` : 'A note from someone you met',
+        detail: body ? (body.length > 90 ? `${body.slice(0, 90)}…` : body) : 'A drawing',
+      }
+    }
+    case 'deletePeopleNote':
+      return { ...base, area: 'People', text: 'Deleted a note' }
     case 'deletePhoto':
       return {
         ...base,

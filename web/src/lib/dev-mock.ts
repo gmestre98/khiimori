@@ -871,6 +871,63 @@ function resolve(path: string, method: string, search: string, body: unknown): R
   return json({}, 200)
 }
 
+// People notes in local dev: a couple to look at, plus whatever is written in
+// the guest screen (kept in memory; drawings as object URLs).
+const mockPeople: Record<string, unknown>[] = [
+  {
+    id: 'mock-person-1',
+    trip_id: MOCK_CURRENT_TRIP_ID,
+    day_id: DAY4_ID,
+    body: 'Come back in spring for the cherry blossoms on the Philosopher’s Path!',
+    author_name: 'Aiko',
+    author_from: 'Kyoto',
+    drawing_url: '',
+    created_at: '2026-04-04T10:00:00Z',
+  },
+  {
+    id: 'mock-person-2',
+    trip_id: MOCK_CURRENT_TRIP_ID,
+    day_id: DAY4_ID,
+    body: 'Best ramen of my life, thanks for the tip about Ichiran.',
+    author_name: 'Tom',
+    author_from: 'Bristol, UK',
+    drawing_url: '',
+    created_at: '2026-04-04T11:00:00Z',
+  },
+]
+
+// resolvePeople handles the People routes, which take multipart form data.
+function resolvePeople(path: string, method: string, body: BodyInit | null | undefined) {
+  if (/^\/trips\/[^/]+\/people$/.test(path) && method === 'GET') return json(mockPeople)
+  const create = path.match(/^\/trips\/([^/]+)\/days\/([^/]+)\/people$/)
+  if (create && method === 'POST' && body instanceof FormData) {
+    const id = String(body.get('id') ?? crypto.randomUUID())
+    const existing = mockPeople.find((n) => n.id === id)
+    if (existing) return json(existing)
+    const drawing = body.get('drawing')
+    const note = {
+      id,
+      trip_id: create[1],
+      day_id: create[2],
+      body: String(body.get('body') ?? ''),
+      author_name: String(body.get('name') ?? ''),
+      author_from: String(body.get('from') ?? ''),
+      drawing_url: drawing instanceof Blob ? URL.createObjectURL(drawing) : '',
+      created_at: new Date().toISOString(),
+    }
+    mockPeople.push(note)
+    return json(note, 201)
+  }
+  const del = path.match(/^\/trips\/[^/]+\/people\/([^/]+)$/)
+  if (del && method === 'DELETE') {
+    const i = mockPeople.findIndex((n) => n.id === del[1])
+    if (i < 0) return json({}, 404)
+    mockPeople.splice(i, 1)
+    return new Response(null, { status: 204 })
+  }
+  return null
+}
+
 export function installDevMock() {
   const realFetch = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -896,6 +953,8 @@ export function installDevMock() {
             body = undefined
           }
         }
+        const people = resolvePeople(u.pathname, method, init?.body)
+        if (people) return people
         const res = resolve(u.pathname, method, u.search, body)
         if (res) return res
         if (u.pathname === '/trips') return realFetch(input as RequestInfo, init)

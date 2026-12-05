@@ -1311,6 +1311,76 @@ export async function deletePhoto(tripId: string, dayId: string, photoId: string
   if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
 }
 
+// --- People notes ----------------------------------------------------------------
+//
+// Notes (and an optional finger drawing) left in the trip's journal by people the
+// traveller met, written on this phone in the locked guest screen.
+
+export interface PeopleNote {
+  id: string
+  trip_id: string
+  day_id: string
+  body: string
+  author_name: string
+  author_from: string
+  // Signed link to the PNG drawing; empty when there isn't one.
+  drawing_url: string
+  created_at: string
+}
+
+// NewPeopleNote is what the guest screen produces. id is generated on the phone
+// so a note saved offline can be retried without creating a duplicate.
+export interface NewPeopleNote {
+  id: string
+  body: string
+  name: string
+  from: string
+  drawing?: Blob
+}
+
+// listPeople returns every note of the trip, oldest first (GET /trips/:id/people).
+export async function listPeople(tripId: string, signal?: AbortSignal): Promise<PeopleNote[]> {
+  const res = await apiFetch(`/trips/${tripId}/people`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return (await res.json()) as PeopleNote[]
+}
+
+// createPeopleNote saves a note on a day (POST /trips/:id/days/:dayId/people).
+// Saving the same id again returns the note already saved.
+export async function createPeopleNote(
+  tripId: string,
+  dayId: string,
+  note: NewPeopleNote,
+): Promise<PeopleNote> {
+  const form = new FormData()
+  form.append('id', note.id)
+  form.append('body', note.body)
+  form.append('name', note.name)
+  form.append('from', note.from)
+  if (note.drawing) form.append('drawing', note.drawing, 'drawing.png')
+  const res = await apiFetch(`/trips/${tripId}/days/${dayId}/people`, {
+    method: 'POST',
+    body: form,
+  })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (res.status === 422) {
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+    throw new Error(body?.error?.message ?? 'Could not save the note')
+  }
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return (await res.json()) as PeopleNote
+}
+
+// deletePeopleNote removes a note (DELETE /trips/:id/people/:noteId).
+export async function deletePeopleNote(tripId: string, noteId: string): Promise<void> {
+  const res = await apiFetch(`/trips/${tripId}/people/${noteId}`, { method: 'DELETE' })
+  if (res.status === 401) throw new UnauthorizedError()
+  // Already gone (e.g. a queued delete replayed twice): that's what we wanted.
+  if (res.status === 404) return
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+}
+
 // --- Trip photo usage (M06.4 S3) -----------------------------------------------
 
 // TripUsage is the wire shape of GET /trips/:id/usage.

@@ -4,6 +4,8 @@ import type { Day, Photo, Trip } from '../lib/api'
 import { PreviewImage } from '../journal/PreviewImage'
 import { PhotoLightbox } from '../journal/PhotoGrid'
 import { deletePhotoOrQueue } from '../journal/photoDelete'
+import { PeopleChapter, PeopleJump } from '../people/PeopleViews'
+import { usePeople } from '../people/peopleStore'
 import { pendingPhotoDeletes, pendingPhotos } from '../journal/journalQueue'
 import { remove } from '../lib/mutationQueue'
 import { QUEUED_EVENT } from '../lib/offlineWrite'
@@ -125,6 +127,7 @@ export function TripTravelogue({
   summaries: DaySummary[]
 }) {
   const [lightbox, setLightbox] = useState<{ photo: Photo; dayId: string } | null>(null)
+  const people = usePeople(trip.id).notes ?? []
   // removed hides photos deleted here, or deleted offline and still waiting to
   // sync, until the travelogue is next loaded.
   const [removed, setRemoved] = useState<Set<string>>(new Set())
@@ -233,24 +236,32 @@ export function TripTravelogue({
   return (
     <section className="trip-travelogue" aria-label="Travelogue">
       {view === 'days' ? (
-        written.length > 0 ? (
-          <div className="journal-feed">
-            {written.map((s) => (
-              <TravelogueDay
-                key={s.date}
-                trip={trip}
-                summary={s}
-                meta={metas[s.index]}
-                onOpenPhoto={(p) => setLightbox({ photo: p, dayId: s.day.id })}
-              />
-            ))}
-          </div>
-        ) : (
-          <p className="fg-empty">
-            No journal entries yet. Open a day and switch to Journal to write about it and add
-            photos — whatever you tick off in the plan shows up there too.
-          </p>
-        )
+        <>
+          {people.length > 0 && (
+            <div className="people-jump-row">
+              <PeopleJump count={people.length} />
+            </div>
+          )}
+          {written.length > 0 ? (
+            <div className="journal-feed">
+              {written.map((s) => (
+                <TravelogueDay
+                  key={s.date}
+                  trip={trip}
+                  summary={s}
+                  meta={metas[s.index]}
+                  onOpenPhoto={(p) => setLightbox({ photo: p, dayId: s.day.id })}
+                />
+              ))}
+            </div>
+          ) : people.length === 0 ? (
+            <p className="fg-empty">
+              No journal entries yet. Open a day and switch to Journal to write about it and add
+              photos — whatever you tick off in the plan shows up there too.
+            </p>
+          ) : null}
+          <PeopleChapter tripId={trip.id} notes={people} metas={metas} canEdit />
+        </>
       ) : visible.some((s) => s.photos.length > 0) ? (
         <div className="journal-photo-days">
           <span className="fg-label">All photos · grouped by day</span>

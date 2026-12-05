@@ -32,6 +32,7 @@ import {
   fetchTrips,
   listCostEntries,
   listPhotos,
+  listPeople,
   type LatLng,
   type Photo,
   type Trip,
@@ -184,11 +185,15 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
       if (signal?.aborted) return
       await prunePhotos([...currentIds])
       void requestPersistentStorage()
+      const drawings: string[] = []
+      for (const trip of trips.current) drawings.push(...(await prewarmPeople(trip, signal)))
+      await warmPhotos(drawings, signal)
       await warmTripPhotos(photoDays, signal)
     }
     for (const trip of [...trips.upcoming, ...trips.past]) {
       if (signal?.aborted) return
       points.push(...(await prewarmTrip(trip, signal)))
+      void prewarmPeople(trip, signal)
     }
     // Data is cached; now warm the map tiles around every stop (best-effort,
     // bounded/throttled, and a no-op without a controlling service worker).
@@ -216,6 +221,18 @@ interface PhotoDay {
 // and expire after a few minutes, so each day's list is fetched again right
 // before its full photos are downloaded — a long download on slow wifi doesn't
 // end up with dead links halfway through.
+// prewarmPeople keeps a trip's People notes on the phone; for the current trip
+// it also returns their drawings' links so the images get stored with photos.
+async function prewarmPeople(trip: Trip, signal?: AbortSignal): Promise<string[]> {
+  try {
+    const notes = await listPeople(trip.id, signal)
+    void writeCache(cacheKeys.people(trip.id), notes)
+    return notes.map((n) => n.drawing_url).filter((u) => !!u)
+  } catch {
+    return []
+  }
+}
+
 async function warmTripPhotos(days: PhotoDay[], signal?: AbortSignal): Promise<void> {
   await warmPhotos(
     days.flatMap((d) => d.photos.map((p) => p.thumbnail_url).filter((u): u is string => !!u)),

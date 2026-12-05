@@ -16,6 +16,7 @@ import {
 import { enqueue } from '../lib/mutationQueue'
 import { useIsOnline } from '../lib/useIsOnline'
 import { readCache, writeCache } from '../lib/resourceCache'
+import { DayPeople } from '../people/PeopleViews'
 import { withPendingPlanChanges } from './pendingPlan'
 import { cacheKeys } from '../lib/cacheKeys'
 import { CacheStatus } from '../components/CacheStatus'
@@ -879,6 +880,7 @@ function JournalPanel({
   return (
     <section className="day-journal" aria-label="Journal" data-slot="journal">
       <JournalEditor tripId={tripId} dayId={day.id} readOnly={false} photosFirst />
+      <DayPeople tripId={tripId} day={day} canEdit />
       <div className="day-happened">
         <h3 className="fg-label">What happened</h3>
         {plan.doneItems.length === 0 ? (

@@ -25,10 +25,12 @@ type fakeStore struct {
 	entries       map[string]JournalEntry // keyed by dayID
 	photos        []Photo
 	usageByTripID map[string]int64
+	dayTrip       map[string]string // dayID → tripID, for DayInTrip
+	people        []PeopleNote
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{entries: map[string]JournalEntry{}, usageByTripID: map[string]int64{}}
+	return &fakeStore{entries: map[string]JournalEntry{}, usageByTripID: map[string]int64{}, dayTrip: map[string]string{}}
 }
 
 func (s *fakeStore) UpsertEntry(_ context.Context, e UpsertEntry) (JournalEntry, error) {
