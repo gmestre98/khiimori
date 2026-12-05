@@ -331,6 +331,21 @@ async function dispatch(m: QueuedMutation): Promise<void> {
       await api.deletePhoto(tripId, dayId, photoId)
       return
     }
+    case 'createPeopleNote': {
+      const { tripId, dayId, note } = p as unknown as {
+        tripId: string
+        dayId: string
+        note: api.NewPeopleNote
+      }
+      const saved = await api.createPeopleNote(tripId, dayId, note)
+      if (note.drawing && saved.drawing_url) void rememberPhoto(saved.drawing_url, note.drawing)
+      return
+    }
+    case 'deletePeopleNote': {
+      const { tripId, noteId } = p as unknown as { tripId: string; noteId: string }
+      await api.deletePeopleNote(tripId, noteId)
+      return
+    }
     case 'createPackingItem': {
       const { tripId, input } = p as unknown as CreatePackingItemPayload
       await api.createPackingItem(tripId, input)
@@ -414,7 +429,9 @@ async function replayOnce(): Promise<ReplayResult[]> {
       // link instead of timing out and retrying the same upload forever.
       await withTimeout(
         dispatch(m),
-        m.kind === 'uploadPhoto' ? UPLOAD_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+        m.kind === 'uploadPhoto' || m.kind === 'createPeopleNote'
+          ? UPLOAD_TIMEOUT_MS
+          : WRITE_TIMEOUT_MS,
       )
       outcome = 'success'
     } catch (err) {

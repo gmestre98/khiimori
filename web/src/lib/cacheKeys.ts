@@ -14,6 +14,7 @@ export const cacheKeys = {
   costEntries: (tripId: string) => `GET /trips/${tripId}/cost-entries`,
   journal: (tripId: string, dayId: string) => `GET /trips/${tripId}/days/${dayId}/journal`,
   photos: (tripId: string, dayId: string) => `GET /trips/${tripId}/days/${dayId}/journal/photos`,
+  people: (tripId: string) => `GET /trips/${tripId}/people`,
   packing: (tripId: string) => `GET /trips/${tripId}/packing`,
   todos: (tripId: string) => `GET /trips/${tripId}/todos`,
   packages: (tripId: string) => `GET /trips/${tripId}/packages`,

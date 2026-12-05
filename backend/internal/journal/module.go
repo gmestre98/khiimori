@@ -123,6 +123,16 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /trips/{tripID}/days/{dayID}/journal/photos/{photoID}",
 		m.requireAuth(http.HandlerFunc(m.handleDeletePhoto)))
 
+	// People notes — notes (and drawings) left by people the traveller met:
+	// GET /trips/{tripID}/people, POST /trips/{tripID}/days/{dayID}/people,
+	// DELETE /trips/{tripID}/people/{noteID}
+	mux.Handle("GET /trips/{tripID}/people",
+		m.requireAuth(http.HandlerFunc(m.handleListPeople)))
+	mux.Handle("POST /trips/{tripID}/days/{dayID}/people",
+		m.requireAuth(http.HandlerFunc(m.handleCreatePeopleNote)))
+	mux.Handle("DELETE /trips/{tripID}/people/{noteID}",
+		m.requireAuth(http.HandlerFunc(m.handleDeletePeopleNote)))
+
 	// Per-trip storage usage:
 	// GET /trips/{tripID}/usage
 	mux.Handle("GET /trips/{tripID}/usage",

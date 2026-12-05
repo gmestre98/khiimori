@@ -232,7 +232,11 @@ describe('current trip photos', () => {
     expect(vi.mocked(api.listPhotos).mock.calls.every(([t]) => t === 'cur')).toBe(true)
     expect(vi.mocked(api.listPhotos)).toHaveBeenCalledTimes(4)
     expect(vi.mocked(prunePhotos)).toHaveBeenCalledWith(['cur'])
-    const calls = vi.mocked(warmPhotos).mock.calls.map(([urls]) => urls)
+    // (an empty batch is the trip's People drawings — none here)
+    const calls = vi
+      .mocked(warmPhotos)
+      .mock.calls.map(([urls]) => urls)
+      .filter((urls) => urls.length > 0)
     expect(calls).toHaveLength(3)
     expect(calls[0]).toHaveLength(2)
     expect(calls[0].every((u) => u.includes('_thumb'))).toBe(true)
