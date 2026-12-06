@@ -9,7 +9,9 @@ import {
   type Stay,
 } from '../lib/api'
 import { withPendingPlanChanges } from './pendingPlan'
-import { loadDayRoute } from '../lib/dayRouteCache'
+import { loadDayWaypoints } from '../lib/dayRouteCache'
+import { cacheKeys } from '../lib/cacheKeys'
+import { readCache } from '../lib/resourceCache'
 import { euroWhole, localToday } from '../lib/format'
 import { countryColor, NO_COUNTRY_COLOR } from '../design/countries'
 import { Icon } from '../components/ui/Icon'
@@ -42,6 +44,20 @@ interface DayEntry {
   status: 'no-places' | 'ok' | 'unplaceable' | 'error'
 }
 
+// dayOrSaved fetches a day, or — without a connection — uses the copy kept on
+// the phone. Aborts and sign-outs pass through; so does a failure with no copy.
+async function dayOrSaved(tripId: string, date: string, signal: AbortSignal): Promise<Day> {
+  try {
+    return await fetchDay(tripId, date, signal)
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    if (err instanceof UnauthorizedError) throw err
+    const saved = await readCache<Day>(cacheKeys.day(tripId, date)).catch(() => undefined)
+    if (saved) return saved.data
+    throw err
+  }
+}
+
 // loadDay fetches one day and, when it has any location, geocodes its stops.
 // Failures fold into the entry's status so one bad day doesn't blank the map.
 async function loadDay(
@@ -51,13 +67,17 @@ async function loadDay(
   order: ItemOrder,
   signal: AbortSignal,
 ): Promise<DayEntry> {
-  const day = await withPendingPlanChanges(await fetchDay(tripId, date, signal), tripId)
+  const day = await withPendingPlanChanges(await dayOrSaved(tripId, date, signal), tripId)
   const items = collectLocatedItems(day, order)
   const locations = collectLocations(day, order)
   const base: DayEntry = { date, index, day, items, waypoints: [], status: 'no-places' }
   if (locations.length === 0) return base
   try {
-    const waypoints = await loadDayRoute(tripId, date, locations, signal)
+    // Offline, the saved route, or else each stop's saved position (unknown
+    // stops become gaps the map skips).
+    const waypoints = (await loadDayWaypoints(tripId, date, locations, signal)).map(
+      (w) => w ?? null,
+    )
     return { ...base, waypoints, status: waypoints.some(Boolean) ? 'ok' : 'unplaceable' }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
@@ -137,9 +157,20 @@ export function TripMapPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all(dates.map((d, i) => loadDay(trip.id, d, i, order, controller.signal)))
-      .then((loaded) => {
+    // A day that can't be loaded (offline, never saved) is left off the map
+    // instead of failing the whole page; only no days at all is an error.
+    Promise.allSettled(dates.map((d, i) => loadDay(trip.id, d, i, order, controller.signal)))
+      .then((results) => {
         if (controller.signal.aborted) return
+        const auth = results.find(
+          (r) => r.status === 'rejected' && r.reason instanceof UnauthorizedError,
+        )
+        if (auth) return
+        const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+        if (loaded.length === 0 && dates.length > 0) {
+          setError(true)
+          return
+        }
         setEntries(loaded)
       })
       .catch((err: unknown) => {
@@ -157,7 +188,8 @@ export function TripMapPage() {
       entries
         ? buildDayMetas(
             dates,
-            entries.map((e) => e.day),
+            // aligned with dates; a day that couldn't be loaded is a gap
+            dates.map((d) => entries.find((e) => e.date === d)?.day ?? null),
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -473,7 +505,7 @@ function StaysView({
     (n, e) => n + e.day.plan_items.filter((i) => (i.kind ?? 'activity') === 'transport').length,
     0,
   )
-  const metaFor = (date: string) => metas[dates.indexOf(date)]
+  const metaFor = (date: string) => metas.find((m) => m.date === date)
 
   if (runs.length === 0) {
     return <p className="fg-empty">A one-day trip has no nights to sleep anywhere.</p>

@@ -166,6 +166,23 @@ describe('TripMapPage', () => {
     return within(screen.getByRole('navigation', { name: 'Days' }))
   }
 
+  it('uses the day kept on the phone when offline, and skips a day it can’t load', async () => {
+    const { writeCache } = await import('../lib/resourceCache')
+    const { cacheKeys } = await import('../lib/cacheKeys')
+    await writeCache(cacheKeys.day('trip-1', '2026-06-02'), makeDay('2026-06-02', 1, 'City 1'))
+    const offline = new TypeError('Failed to fetch')
+    vi.mocked(api.fetchDay).mockImplementation(async (_tripId, date) => {
+      if (date === '2026-06-01') return makeDay(date, 0, 'City 0')
+      throw offline
+    })
+    renderPage()
+    const nav = await daysNav()
+    expect(nav.getByRole('button', { name: /day 1/i })).toBeInTheDocument()
+    expect(nav.getByRole('button', { name: /day 2/i })).toBeInTheDocument()
+    expect(nav.queryByRole('button', { name: /day 3/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('lists every day plus an All days option', async () => {
     renderPage()
     const nav = await daysNav()
