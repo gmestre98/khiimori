@@ -29,6 +29,9 @@ import {
   fetchBudgetRollup,
   fetchDay,
   fetchJournalEntry,
+  fetchPackages,
+  fetchPackingItems,
+  fetchTodos,
   fetchTrips,
   listCostEntries,
   listPhotos,
@@ -38,6 +41,7 @@ import {
   type Trip,
 } from './api'
 import { cacheKeys } from './cacheKeys'
+import { getAll } from './mutationQueue'
 import { writeCache } from './resourceCache'
 import { prunePhotos, setKeptTrips, warmPhotos } from './photoCache'
 import { collectLocations } from '../trips/locatedItems'
@@ -84,13 +88,24 @@ async function runPool<T>(items: T[], task: (item: T) => Promise<void>): Promise
   await Promise.all(workers)
 }
 
-// swallow runs a fetch and discards its result and any error. Pre-warming is
-// best-effort: a failure just leaves that read uncached.
-async function swallow(p: Promise<unknown>): Promise<void> {
+// busyTrips holds the trips with changes still waiting to sync when this run
+// started. Their screens keep local copies that already show those changes, so
+// a fresh server copy must not overwrite them (the screens refresh themselves
+// once the changes sync).
+let busyTrips = new Set<string>()
+
+// keep saves a server answer as the screen's offline copy — unless the trip
+// has changes waiting to sync (see busyTrips).
+function keep(tripId: string, key: string, data: unknown): void {
+  if (!busyTrips.has(tripId)) void writeCache(key, data)
+}
+
+// keepFetch runs a fetch and keeps its answer (best-effort, never throws).
+async function keepFetch<T>(tripId: string, key: string, fetch: Promise<T>): Promise<void> {
   try {
-    await p
+    keep(tripId, key, await fetch)
   } catch {
-    // best-effort — see module comment
+    // unreachable — the screen keeps whatever it had
   }
 }
 
@@ -105,6 +120,8 @@ async function prewarmDay(
 ): Promise<LatLng[]> {
   try {
     const day = await fetchDay(trip.id, date, signal)
+    // The day itself, for the day screen, the map and the money day list.
+    keep(trip.id, cacheKeys.day(trip.id, date), day)
     // Journal text (when the day has an entry) — 404s for empty days are fine.
     let hasEntry = false
     try {
@@ -142,10 +159,17 @@ async function prewarmTrip(
   signal?: AbortSignal,
   photos?: PhotoDay[],
 ): Promise<LatLng[]> {
+  // Everything the Plan, Money and Prep screens read, saved as their offline
+  // copies (not just in the service worker), so they open without a connection
+  // even if they were never opened online.
+  const id = trip.id
   await Promise.all([
-    swallow(fetchBacklog(trip.id, signal)),
-    swallow(fetchBudgetRollup(trip.id, signal)),
-    swallow(listCostEntries(trip.id, signal)),
+    keepFetch(id, cacheKeys.backlog(id), fetchBacklog(id, signal)),
+    keepFetch(id, cacheKeys.budgetRollup(id), fetchBudgetRollup(id, signal)),
+    keepFetch(id, cacheKeys.costEntries(id), listCostEntries(id, signal)),
+    keepFetch(id, cacheKeys.packing(id), fetchPackingItems(id, signal)),
+    keepFetch(id, cacheKeys.todos(id), fetchTodos(id, signal)),
+    keepFetch(id, cacheKeys.packages(id), fetchPackages(id, signal)),
   ])
   const dates = datesInRange(trip.start_date, trip.end_date)
   const points: LatLng[] = []
@@ -164,6 +188,15 @@ export async function prefetchAllTripsForOffline(signal?: AbortSignal): Promise<
   hasRun = true
   try {
     const trips = await fetchTrips(signal)
+    busyTrips = await getAll().then(
+      (all) =>
+        new Set(
+          all
+            .map((m) => (m.payload as { tripId?: string } | undefined)?.tripId)
+            .filter((t): t is string => !!t),
+        ),
+      () => new Set<string>(),
+    )
     const currentIds = new Set(trips.current.map((t) => t.id))
     // Always record the current trip, even on a connection too slow or
     // data-saving for the big download below: the service worker then keeps

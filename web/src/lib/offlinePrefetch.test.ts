@@ -14,8 +14,13 @@ vi.mock('./api', async (importActual) => {
     listCostEntries: vi.fn(),
     fetchJournalEntry: vi.fn(),
     listPhotos: vi.fn(),
+    fetchPackingItems: vi.fn(),
+    fetchTodos: vi.fn(),
+    fetchPackages: vi.fn(),
   }
 })
+vi.mock('./resourceCache', () => ({ writeCache: vi.fn(async () => {}) }))
+vi.mock('./mutationQueue', () => ({ getAll: vi.fn(async () => []) }))
 vi.mock('./photoCache', () => ({
   warmPhotos: vi.fn(),
   prunePhotos: vi.fn(),
@@ -31,6 +36,8 @@ import { prefetchTiles } from './tilePrefetch'
 import { warmRegionPlaces } from './regionPlaces'
 import { prunePhotos, setKeptTrips, warmPhotos } from './photoCache'
 import { prefetchAllTripsForOffline, resetPrefetchForTest } from './offlinePrefetch'
+import { writeCache } from './resourceCache'
+import { getAll } from './mutationQueue'
 
 const fetchTrips = vi.mocked(api.fetchTrips)
 const fetchDay = vi.mocked(api.fetchDay)
@@ -283,5 +290,59 @@ describe('current trip photos', () => {
     expect(vi.mocked(api.listPhotos)).not.toHaveBeenCalled()
     expect(vi.mocked(warmPhotos)).not.toHaveBeenCalled()
     expect(vi.mocked(prunePhotos)).not.toHaveBeenCalled()
+  })
+})
+
+describe('screens kept for offline', () => {
+  function written(): string[] {
+    return vi.mocked(writeCache).mock.calls.map(([key]) => key)
+  }
+
+  it('saves the Map, Money and Prep data of every trip', async () => {
+    fetchTrips.mockResolvedValue({
+      ...emptyTrips(),
+      past: [trip('t1', '2025-01-01', '2025-01-01')],
+    })
+    fetchDay.mockResolvedValue(day('d1', '2025-01-01'))
+    fetchBacklog.mockResolvedValue([])
+    fetchBudgetRollup.mockResolvedValue({} as never)
+    listCostEntries.mockResolvedValue([])
+    vi.mocked(api.fetchPackingItems).mockResolvedValue([])
+    vi.mocked(api.fetchTodos).mockResolvedValue([])
+    vi.mocked(api.fetchPackages).mockResolvedValue([])
+    fetchJournalEntry.mockRejectedValue(new Error('404'))
+    await prefetchAllTripsForOffline()
+    expect(written()).toEqual(
+      expect.arrayContaining([
+        'GET /trips/t1/days/2025-01-01',
+        'GET /trips/t1/plan-items/backlog',
+        'GET /trips/t1/budget/rollup',
+        'GET /trips/t1/cost-entries',
+        'GET /trips/t1/packing',
+        'GET /trips/t1/todos',
+        'GET /trips/t1/packages',
+      ]),
+    )
+  })
+
+  it('leaves a trip’s saved copies alone while it has changes waiting to sync', async () => {
+    vi.mocked(getAll).mockResolvedValueOnce([
+      { id: 'm1', kind: 'setPlanItemStatus', payload: { tripId: 't1' }, seq: 1 } as never,
+    ])
+    fetchTrips.mockResolvedValue({
+      ...emptyTrips(),
+      past: [trip('t1', '2025-01-01', '2025-01-01'), trip('t2', '2025-02-01', '2025-02-01')],
+    })
+    fetchDay.mockImplementation(async (t, d) => day(`${t}-day`, d))
+    fetchBacklog.mockResolvedValue([])
+    fetchBudgetRollup.mockResolvedValue({} as never)
+    listCostEntries.mockResolvedValue([])
+    vi.mocked(api.fetchPackingItems).mockResolvedValue([])
+    vi.mocked(api.fetchTodos).mockResolvedValue([])
+    vi.mocked(api.fetchPackages).mockResolvedValue([])
+    fetchJournalEntry.mockRejectedValue(new Error('404'))
+    await prefetchAllTripsForOffline()
+    expect(written().some((k) => k.includes('/trips/t1/'))).toBe(false)
+    expect(written()).toContain('GET /trips/t2/packing')
   })
 })
