@@ -97,24 +97,98 @@ export function hasContent(s: DaySummary): boolean {
   return s.body.trim() !== '' || s.photos.length > 0
 }
 
-// useTravelogue loads every day's journal summary once.
+// savedSummary builds a day's summary from the copies kept on the phone only
+// (no network), or null when the day itself isn't kept.
+async function savedSummary(
+  tripId: string,
+  date: string,
+  index: number,
+): Promise<DaySummary | null> {
+  const day = await readCache<Day>(cacheKeys.day(tripId, date)).catch(() => undefined)
+  if (!day) return null
+  const [entry, photos] = await Promise.all([
+    readCache<{ body?: string }>(cacheKeys.journal(tripId, day.data.id)).catch(() => undefined),
+    readCache<Photo[]>(cacheKeys.photos(tripId, day.data.id)).catch(() => undefined),
+  ])
+  return {
+    date,
+    index,
+    dayId: day.data.id,
+    day: day.data,
+    hasEntry: !!entry,
+    body: entry?.data.body ?? '',
+    photos: entry ? (photos?.data ?? []) : [],
+  }
+}
+
+// REFRESH_CONCURRENCY is how many days are fetched from the server at a time.
+const REFRESH_CONCURRENCY = 3
+
+// useTravelogue gives every day's journal summary. What the phone has kept
+// shows at once; the days are then refreshed from the server a few at a time,
+// in order, each replacing its saved copy as it arrives — instead of every
+// day's requests going out together and nothing showing until all are back.
+// Days the phone doesn't have yet are waited for before the list first shows.
 export function useTravelogue(trip: Trip) {
   const [summaries, setSummaries] = useState<DaySummary[] | null>(null)
   const [error, setError] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
+    const { signal } = controller
     const dates = datesInRange(trip.start_date, trip.end_date)
-    Promise.all(dates.map((d, i) => loadDaySummary(trip.id, d, i, controller.signal)))
-      .then((loaded) => {
-        if (controller.signal.aborted) return
-        setSummaries(loaded)
+    const slots: (DaySummary | null)[] = dates.map(() => null)
+    let shown = false
+    let timer: number | undefined
+    // Updates are grouped (at most every 150 ms) so a trip's days arriving one
+    // by one don't re-render the whole journal each time.
+    const flush = () => {
+      timer = undefined
+      if (signal.aborted) return
+      if (!shown && slots.some((s) => s === null)) return
+      shown = true
+      setSummaries([...slots] as DaySummary[])
+    }
+    const publish = (now = false) => {
+      if (now) {
+        window.clearTimeout(timer)
+        flush()
+      } else if (timer === undefined) {
+        timer = window.setTimeout(flush, 150)
+      }
+    }
+
+    void (async () => {
+      const saved = await Promise.all(dates.map((d, i) => savedSummary(trip.id, d, i)))
+      saved.forEach((s, i) => {
+        if (!slots[i]) slots[i] = s
       })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        if (err instanceof UnauthorizedError) return
-        setError(true)
-      })
-    return () => controller.abort()
+      publish(true)
+
+      let next = 0
+      let failed = false
+      const worker = async () => {
+        while (next < dates.length && !signal.aborted) {
+          const i = next++
+          try {
+            slots[i] = await loadDaySummary(trip.id, dates[i], i, signal)
+            publish()
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return
+            if (err instanceof UnauthorizedError) return
+            // Keep the saved copy if there is one; a day with neither fails.
+            if (!slots[i]) failed = true
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(REFRESH_CONCURRENCY, dates.length) }, worker))
+      if (signal.aborted) return
+      if (failed && slots.some((s) => s === null)) setError(true)
+      else publish(true)
+    })()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
   }, [trip.id, trip.start_date, trip.end_date])
   return { summaries, error }
 }

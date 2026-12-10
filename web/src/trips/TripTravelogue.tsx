@@ -4,6 +4,7 @@ import type { Day, Photo, Trip } from '../lib/api'
 import { PreviewImage } from '../journal/PreviewImage'
 import { PhotoLightbox } from '../journal/PhotoGrid'
 import { deletePhotoOrQueue } from '../journal/photoDelete'
+import { useRevealOnScroll } from './useRevealOnScroll'
 import { PeopleChapter, PeopleJump } from '../people/PeopleViews'
 import { usePeople } from '../people/peopleStore'
 import { pendingPhotoDeletes, pendingPhotos } from '../journal/journalQueue'
@@ -117,6 +118,21 @@ function TravelogueDay({
 
 // TripTravelogue is the read view of the trip journal: Days (entries in order)
 // or Photos (every photo grouped by day). It renders inside the Journal tab.
+// MoreMarker sits after the shown days; reaching it shows the next few.
+function MoreMarker({
+  sentinelRef,
+  label,
+}: {
+  sentinelRef: (el: Element | null) => void
+  label: string
+}) {
+  return (
+    <p ref={sentinelRef} className="journal-more" role="status">
+      {label}
+    </p>
+  )
+}
+
 export function TripTravelogue({
   trip,
   view,
@@ -208,6 +224,11 @@ export function TripTravelogue({
     visible.map((s) => s.day),
   )
   const written = visible.filter(hasContent)
+  const photoDays = visible.filter((s) => s.photos.length > 0)
+  // Long journals show a few days at a time and add more as you scroll, so the
+  // photos of days far down only load when you get near them.
+  const feed = useRevealOnScroll(written.length, 4)
+  const photoFeed = useRevealOnScroll(photoDays.length, 4)
   // Every photo of the trip in day order, so the viewer can swipe across days.
   const allPhotos = visible.flatMap((s) => s.photos.map((photo) => ({ photo, dayId: s.day.id })))
 
@@ -239,12 +260,12 @@ export function TripTravelogue({
         <>
           {people.length > 0 && (
             <div className="people-jump-row">
-              <PeopleJump count={people.length} />
+              <PeopleJump count={people.length} onReveal={feed.revealAll} />
             </div>
           )}
           {written.length > 0 ? (
             <div className="journal-feed">
-              {written.map((s) => (
+              {written.slice(0, feed.shown).map((s) => (
                 <TravelogueDay
                   key={s.date}
                   trip={trip}
@@ -253,6 +274,9 @@ export function TripTravelogue({
                   onOpenPhoto={(p) => setLightbox({ photo: p, dayId: s.day.id })}
                 />
               ))}
+              {feed.more && (
+                <MoreMarker sentinelRef={feed.sentinelRef} label="Loading more days…" />
+              )}
             </div>
           ) : people.length === 0 ? (
             <p className="fg-empty">
@@ -260,48 +284,49 @@ export function TripTravelogue({
               photos — whatever you tick off in the plan shows up there too.
             </p>
           ) : null}
-          <PeopleChapter tripId={trip.id} notes={people} metas={metas} canEdit />
+          {!feed.more && <PeopleChapter tripId={trip.id} notes={people} metas={metas} canEdit />}
         </>
-      ) : visible.some((s) => s.photos.length > 0) ? (
+      ) : photoDays.length > 0 ? (
         <div className="journal-photo-days">
           <span className="fg-label">All photos · grouped by day</span>
-          {visible
-            .filter((s) => s.photos.length > 0)
-            .map((s) => (
-              <section
-                key={s.date}
-                className="journal-photo-day"
-                aria-label={`Photos, day ${s.index + 1}`}
-              >
-                <h2 className="journal-photo-day-title">
-                  {new Date(s.date + 'T00:00:00').toLocaleDateString('en-GB', {
-                    day: 'numeric',
-                    month: 'short',
-                  })}
-                  {metas[s.index].title ? ` · ${metas[s.index].title}` : ''}
-                </h2>
-                <div className="journal-photo-grid">
-                  {s.photos.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="journal-photo-tile"
-                      onClick={() => setLightbox({ photo: p, dayId: s.day.id })}
-                      aria-label={p.caption ? `Photo: ${p.caption}` : 'Open photo'}
-                    >
-                      <PreviewImage
-                        src={p.thumbnail_url || p.storage_url}
-                        preview={p.preview}
-                        alt={p.caption || 'Photo'}
-                        previewClassName="trip-journal-thumb-preview"
-                        imgClassName="trip-journal-thumb-img"
-                        loadedClassName="trip-journal-thumb-img--loaded"
-                      />
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
+          {photoDays.slice(0, photoFeed.shown).map((s) => (
+            <section
+              key={s.date}
+              className="journal-photo-day"
+              aria-label={`Photos, day ${s.index + 1}`}
+            >
+              <h2 className="journal-photo-day-title">
+                {new Date(s.date + 'T00:00:00').toLocaleDateString('en-GB', {
+                  day: 'numeric',
+                  month: 'short',
+                })}
+                {metas[s.index].title ? ` · ${metas[s.index].title}` : ''}
+              </h2>
+              <div className="journal-photo-grid">
+                {s.photos.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="journal-photo-tile"
+                    onClick={() => setLightbox({ photo: p, dayId: s.day.id })}
+                    aria-label={p.caption ? `Photo: ${p.caption}` : 'Open photo'}
+                  >
+                    <PreviewImage
+                      src={p.thumbnail_url || p.storage_url}
+                      preview={p.preview}
+                      alt={p.caption || 'Photo'}
+                      previewClassName="trip-journal-thumb-preview"
+                      imgClassName="trip-journal-thumb-img"
+                      loadedClassName="trip-journal-thumb-img--loaded"
+                    />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+          {photoFeed.more && (
+            <MoreMarker sentinelRef={photoFeed.sentinelRef} label="Loading more photos…" />
+          )}
         </div>
       ) : (
         <p className="fg-empty">No photos yet. Add some from a day’s Journal view.</p>
