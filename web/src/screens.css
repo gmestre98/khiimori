@@ -3848,3 +3848,12 @@ button.bk-chip {
   font-size: 13px;
   text-align: center;
 }
+
+/* Journal: marker after the shown days — reaching it shows the next few. */
+.journal-more {
+  margin: 8px 0 0;
+  padding: 18px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}

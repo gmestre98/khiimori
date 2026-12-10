@@ -199,17 +199,24 @@ export function DayPeople({
 export const PEOPLE_ANCHOR = 'people-you-met'
 
 // PeopleJump is the small "People · N ↓" button at the top of the Journal.
-export function PeopleJump({ count }: { count: number }) {
+// onReveal runs first so a feed showing only some days renders the rest (and
+// the chapter after them) before scrolling there.
+export function PeopleJump({ count, onReveal }: { count: number; onReveal?: () => void }) {
   if (count === 0) return null
   return (
     <button
       type="button"
       className="people-jump"
-      onClick={() =>
-        document
-          .getElementById(PEOPLE_ANCHOR)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
+      onClick={() => {
+        onReveal?.()
+        window.setTimeout(
+          () =>
+            document
+              .getElementById(PEOPLE_ANCHOR)
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+          50,
+        )
+      }}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M12 20h9" />
