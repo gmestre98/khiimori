@@ -5,7 +5,10 @@ import { useRevealOnScroll } from './useRevealOnScroll'
 // A stand-in IntersectionObserver the test triggers by hand.
 let trigger: (() => void) | null = null
 class FakeIO {
-  constructor(private cb: IntersectionObserverCallback) {}
+  private cb: IntersectionObserverCallback
+  constructor(cb: IntersectionObserverCallback) {
+    this.cb = cb
+  }
   observe() {
     trigger = () => this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as never)
   }
