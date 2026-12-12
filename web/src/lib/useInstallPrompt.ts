@@ -29,23 +29,37 @@ function isStandalone(): boolean {
   )
 }
 
-// isIOSSafari reports iOS Safari specifically. iPadOS 13+ reports a Mac UA, so
-// we disambiguate with touch points. In-app browsers and Chrome/Firefox on iOS
-// (CriOS/FxiOS/EdgiOS) can't add to the home screen, so they're excluded.
-function isIOSSafari(): boolean {
-  const ua = navigator.userAgent
+// iosInstallMode says how a page can be added to the home screen on this
+// iPhone/iPad, or null when it isn't iOS:
+//   • 'safari'  — Safari: Share → "Add to Home Screen".
+//   • 'browser' — Chrome, Edge or Firefox on iOS: since iOS 16.4 they can add
+//     to the home screen too, from their own Share menu.
+//   • 'inapp'   — a browser inside another app (Instagram, Facebook, TikTok…),
+//     which can't: the page has to be opened in Safari first.
+// iPadOS 13+ reports a Mac UA, so touch points tell an iPad apart.
+export type IOSInstallMode = 'safari' | 'browser' | 'inapp'
+
+export function iosInstallMode(ua = navigator.userAgent): IOSInstallMode | null {
   const ios =
     /iphone|ipad|ipod/i.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  if (!ios) return false
-  return /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua)
+  if (!ios) return null
+  if (/FBAN|FBAV|Instagram|Line\/|LinkedInApp|Snapchat|musical_ly|TikTok|Twitter/i.test(ua)) {
+    return 'inapp'
+  }
+  if (/crios|fxios|edgios/i.test(ua)) return 'browser'
+  if (/safari/i.test(ua)) return 'safari'
+  // No "Safari" token: an app's own web view.
+  return 'inapp'
 }
 
 export interface InstallState {
   /** A native install prompt is available (Chromium); call install() to show it. */
   canInstall: boolean
-  /** iOS Safari — no native prompt; show manual Add-to-Home-Screen instructions. */
+  /** iOS — no native prompt; show manual Add-to-Home-Screen instructions. */
   showIOSInstructions: boolean
+  /** Which instructions fit this iOS browser (see iosInstallMode). */
+  iosMode: IOSInstallMode | null
   /** Triggers the native prompt; resolves to the user's choice. */
   install: () => Promise<'accepted' | 'dismissed' | 'unavailable'>
 }
@@ -54,7 +68,9 @@ export function useInstallPrompt(): InstallState {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null)
   // iOS detection is static (platform/UA based), so it's computed once at mount
   // rather than in the effect; it's withdrawn only if the app gets installed.
-  const [showIOS, setShowIOS] = useState(() => !isStandalone() && isIOSSafari())
+  const [iosMode, setIOSMode] = useState<IOSInstallMode | null>(() =>
+    isStandalone() ? null : iosInstallMode(),
+  )
 
   useEffect(() => {
     if (isStandalone()) return
@@ -67,7 +83,7 @@ export function useInstallPrompt(): InstallState {
     function onInstalled() {
       // Once installed, withdraw both offers.
       setDeferred(null)
-      setShowIOS(false)
+      setIOSMode(null)
     }
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall)
@@ -88,5 +104,10 @@ export function useInstallPrompt(): InstallState {
     return outcome
   }, [deferred])
 
-  return { canInstall: deferred !== null, showIOSInstructions: showIOS, install }
+  return {
+    canInstall: deferred !== null,
+    showIOSInstructions: iosMode !== null,
+    iosMode,
+    install,
+  }
 }
