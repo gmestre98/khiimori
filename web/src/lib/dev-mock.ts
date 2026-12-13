@@ -680,6 +680,18 @@ function resolve(path: string, method: string, search: string, body: unknown): R
     if (res) return res
   }
 
+  // Translation: a pretend translator that tags each text with the language,
+  // so the "Read in…" switch can be driven without the real service.
+  if (path === '/translate' && method === 'POST') {
+    const { texts = [], target = 'en' } = (body ?? {}) as { texts?: string[]; target?: string }
+    return json({
+      translations: texts.map((t) => ({
+        text: t.trim() === '' ? '' : `[${target}] ${t}`,
+        source: t.trim() === '' ? '' : target === 'pt' ? 'en' : 'pt',
+      })),
+    })
+  }
+
   // Packing list + templates (stateful in-memory mock).
   if (path.includes('/packing') || path.startsWith('/packing/')) {
     const res = resolvePacking(path, method, body)
@@ -943,7 +955,8 @@ export function installDevMock() {
         u.pathname.startsWith('/admin') ||
         u.pathname.startsWith('/readyz') ||
         u.pathname.startsWith('/packing') ||
-        u.pathname.startsWith('/geo')
+        u.pathname.startsWith('/geo') ||
+        u.pathname === '/translate'
       if (isApi) {
         let body: unknown = undefined
         if (typeof init?.body === 'string') {

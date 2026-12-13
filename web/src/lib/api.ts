@@ -1381,6 +1381,42 @@ export async function deletePeopleNote(tripId: string, noteId: string): Promise<
   if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
 }
 
+// --- Translation ---------------------------------------------------------------
+
+export interface Translation {
+  text: string
+  // The language the text was detected in (e.g. "pt"); "" for an empty text.
+  source: string
+}
+
+// TranslationUnavailableError: the server can't translate right now (not set
+// up, or over today's limit) — distinct from being offline.
+export class TranslationUnavailableError extends Error {
+  constructor(message = 'Translation is not available right now') {
+    super(message)
+    this.name = 'TranslationUnavailableError'
+  }
+}
+
+// translateTexts translates texts into target (POST /translate), one result per
+// text, in order.
+export async function translateTexts(
+  texts: string[],
+  target: string,
+  signal?: AbortSignal,
+): Promise<Translation[]> {
+  const res = await apiFetch('/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ texts, target }),
+    signal,
+  })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (res.status === 503 || res.status === 429) throw new TranslationUnavailableError()
+  if (!res.ok) throw new Error(`translate failed: HTTP ${res.status}`)
+  return ((await res.json()) as { translations: Translation[] }).translations
+}
+
 // --- Trip photo usage (M06.4 S3) -----------------------------------------------
 
 // TripUsage is the wire shape of GET /trips/:id/usage.

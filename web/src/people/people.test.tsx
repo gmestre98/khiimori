@@ -18,6 +18,7 @@ vi.mock('../lib/api', async (orig) => {
     listPeople: vi.fn(),
     createPeopleNote: vi.fn(),
     deletePeopleNote: vi.fn(),
+    translateTexts: vi.fn(),
   }
 })
 
@@ -182,6 +183,35 @@ describe('people on a day', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }))
     expect(api.deletePeopleNote).toHaveBeenCalledWith('trip-1', 'n1')
     await waitFor(() => expect(screen.queryByText('People you met · 1')).not.toBeInTheDocument())
+  })
+
+  it('shows a note as written, translating it only when asked', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('khiimori:journal-lang', JSON.stringify('en'))
+    vi.mocked(api.listPeople).mockResolvedValue([
+      saved({ id: 'n-fr', body: 'Reviens pour le festival de jazz !' }),
+    ])
+    vi.mocked(api.translateTexts).mockResolvedValue([
+      { text: 'Come back for the jazz festival!', source: 'fr' },
+    ])
+    render(<DayPeople tripId="trip-1" day={day} canEdit />)
+    await user.click(await screen.findByRole('button', { name: 'Note from Awa' }))
+    const sheet = screen.getByRole('dialog')
+    expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
+    expect(api.translateTexts).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Translate to English' }))
+    await waitFor(() => expect(sheet).toHaveTextContent('Come back for the jazz festival!'))
+    expect(sheet).toHaveTextContent('Translated from French')
+    expect(api.translateTexts).toHaveBeenCalledWith(
+      ['Reviens pour le festival de jazz !'],
+      'en',
+      expect.anything(),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Show original' }))
+    expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
+    localStorage.removeItem('khiimori:journal-lang')
   })
 
   it('hides the ask button for people who can only read', async () => {
