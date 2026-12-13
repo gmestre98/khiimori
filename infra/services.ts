@@ -72,3 +72,8 @@ export const placesApi = enableApi('places', 'places-backend.googleapis.com')
  * step Pulumi can't perform; see infra/README.)
  */
 export const driveApi = enableApi('drive', 'drive.googleapis.com')
+
+/** Cloud Translation — translates journal text and People notes for reading
+ * in another language (POST /translate). Called by the Cloud Run service with
+ * its own identity (roles/cloudtranslate.user), no API key. */
+export const translateApi = enableApi('translate', 'translate.googleapis.com')

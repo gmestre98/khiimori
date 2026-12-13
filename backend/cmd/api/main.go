@@ -40,6 +40,7 @@ import (
 	"github.com/gmestre98/khiimori/backend/internal/platform/httpx"
 	platformlog "github.com/gmestre98/khiimori/backend/internal/platform/log"
 	"github.com/gmestre98/khiimori/backend/internal/sharing"
+	"github.com/gmestre98/khiimori/backend/internal/translate"
 	"github.com/gmestre98/khiimori/backend/internal/trip"
 )
 
@@ -197,6 +198,17 @@ func run() error {
 // pool. pool is the same database's connection pool, handed to the modules that
 // run queries (auth provisioning); it is kept separate from dbPinger so the
 // readiness seam stays narrow.
+// buildTranslator returns the Cloud Translation client when running on Cloud
+// Run (K_SERVICE is set there), where the runtime service account has
+// roles/cloudtranslate.user. Elsewhere (local dev, tests) there is no
+// translator and POST /translate answers 503.
+func buildTranslator() translate.Translator {
+	if os.Getenv("K_SERVICE") == "" {
+		return nil
+	}
+	return translate.NewGoogleTranslator(&http.Client{Timeout: 20 * time.Second})
+}
+
 func newRouter(dbPinger db.Pinger, pool *pgxpool.Pool, cfg config.Config, mediaStore journal.MediaStore, imageFetcher export.ImageFetcher) http.Handler {
 	mux := http.NewServeMux()
 
@@ -246,6 +258,13 @@ func newRouter(dbPinger db.Pinger, pool *pgxpool.Pool, cfg config.Config, mediaS
 			// email inbox. Empty (production) leaves tokens email-only.
 			ExposeInviteTokens: cfg.E2ELoginSecret != "",
 		}),
+		func() httpx.RouteRegistrar {
+			var cache translate.Cache
+			if pool != nil {
+				cache = translate.NewPgxCache(pool)
+			}
+			return translate.New(buildTranslator(), cache, authModule.RequireAuth)
+		}(),
 		func() httpx.RouteRegistrar {
 			geoProvider := buildGeoProvider(cfg.MapsAPIKey)
 			return geo.New(geoProvider, geo.BuildGeocoder(pool, geoProvider), authModule.RequireAuth)

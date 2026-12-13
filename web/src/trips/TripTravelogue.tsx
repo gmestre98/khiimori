@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Day, Photo, Trip } from '../lib/api'
 import { PreviewImage } from '../journal/PreviewImage'
@@ -14,6 +14,9 @@ import { SYNCED_EVENT } from '../lib/replayQueue'
 import { DateBox } from '../components/ui/DateBox'
 import { buildDayMetas, type DayMeta } from './tripDays'
 import { hasContent, type DaySummary } from './travelogue'
+import { LanguageSheet, ReadInButton, TranslatedBanner } from '../translate/JournalLanguage'
+import { useJournalLanguage } from '../translate/useJournalLanguage'
+import { useTranslations } from '../translate/translate'
 
 // whatHappened lists, for the chips under an entry: done items, things logged
 // after the fact, and skipped/cancelled plans (struck through).
@@ -37,11 +40,14 @@ function TravelogueDay({
   summary,
   meta,
   onOpenPhoto,
+  t,
 }: {
   trip: Trip
   summary: DaySummary
   meta: DayMeta
   onOpenPhoto: (p: Photo) => void
+  // t shows a text in the reading language (the text itself when untranslated).
+  t: (text: string) => string
 }) {
   const planned = summary.day.plan_items.filter((i) => !i.unplanned)
   const doneCount = planned.filter((i) => i.status === 'done').length
@@ -56,7 +62,7 @@ function TravelogueDay({
         <span className="journal-entry-titles">
           <h2 className="journal-entry-place">
             <Link to={`/trips/${trip.id}/journal/${summary.date}`} state={{ trip }}>
-              {meta.title || `Day ${summary.index + 1}`}
+              {meta.title ? t(meta.title) : `Day ${summary.index + 1}`}
             </Link>
           </h2>
           {planned.length + unplanned > 0 && (
@@ -95,7 +101,7 @@ function TravelogueDay({
         </div>
       )}
 
-      {summary.body.trim() !== '' && <p className="journal-entry-body">{summary.body}</p>}
+      {summary.body.trim() !== '' && <p className="journal-entry-body">{t(summary.body)}</p>}
 
       {chips.length > 0 && (
         <div className="journal-entry-happened">
@@ -105,7 +111,7 @@ function TravelogueDay({
               <li key={c.id} className={`journal-chip journal-chip--${c.kind}`}>
                 {c.kind === 'done' && <span aria-hidden="true">✓ </span>}
                 {c.kind === 'unplanned' && <span aria-hidden="true">+ </span>}
-                {c.title}
+                {t(c.title)}
                 {c.kind === 'skipped' && <span className="visually-hidden"> (skipped)</span>}
               </li>
             ))}
@@ -230,6 +236,28 @@ export function TripTravelogue({
   const feed = useRevealOnScroll(written.length, 4)
   const photoFeed = useRevealOnScroll(photoDays.length, 4)
   // Every photo of the trip in day order, so the viewer can swipe across days.
+  // Reading language: the journal can be shown translated for others to read;
+  // what was written is never changed.
+  const { lang, setLang, recent } = useJournalLanguage()
+  const [langOpen, setLangOpen] = useState(false)
+  // Stable, so the sheet doesn't move focus back to its close button on re-render.
+  const closeLang = useCallback(() => setLangOpen(false), [])
+  const toTranslate =
+    view === 'days' && lang
+      ? written.flatMap((s) => [
+          s.body,
+          metas[s.index]?.title ?? '',
+          ...whatHappened(s.day).map((c) => c.title),
+        ])
+      : []
+  const translations = useTranslations(toTranslate, view === 'days' ? lang : null)
+  const t = (text: string) => translations.result.get(text)?.text ?? text
+  // The language most of the journal was written in, for "Translated from …".
+  const sources = new Map<string, number>()
+  for (const tr of translations.result.values()) {
+    if (tr.source && tr.source !== lang) sources.set(tr.source, (sources.get(tr.source) ?? 0) + 1)
+  }
+  const mainSource = [...sources.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
   const allPhotos = visible.flatMap((s) => s.photos.map((photo) => ({ photo, dayId: s.day.id })))
 
   async function handleDelete(photo: Photo, dayId: string) {
@@ -258,11 +286,31 @@ export function TripTravelogue({
     <section className="trip-travelogue" aria-label="Travelogue">
       {view === 'days' ? (
         <>
-          {people.length > 0 && (
-            <div className="people-jump-row">
+          {(written.length > 0 || people.length > 0) && (
+            <div className="journal-tools">
+              {written.length > 0 ? (
+                <ReadInButton lang={lang} onOpen={() => setLangOpen(true)} />
+              ) : (
+                <span />
+              )}
               <PeopleJump count={people.length} onReveal={feed.revealAll} />
             </div>
           )}
+          {lang && written.length > 0 && (
+            <TranslatedBanner
+              lang={lang}
+              source={mainSource}
+              status={translations.status}
+              onOriginal={() => setLang(null)}
+            />
+          )}
+          <LanguageSheet
+            open={langOpen}
+            lang={lang}
+            recent={recent}
+            onPick={setLang}
+            onClose={closeLang}
+          />
           {written.length > 0 ? (
             <div className="journal-feed">
               {written.slice(0, feed.shown).map((s) => (
@@ -272,6 +320,7 @@ export function TripTravelogue({
                   summary={s}
                   meta={metas[s.index]}
                   onOpenPhoto={(p) => setLightbox({ photo: p, dayId: s.day.id })}
+                  t={t}
                 />
               ))}
               {feed.more && (

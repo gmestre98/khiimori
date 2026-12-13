@@ -32,6 +32,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     fetchJournalEntry: vi.fn(),
     listPhotos: vi.fn(),
     deletePhoto: vi.fn(),
+    translateTexts: vi.fn(),
   }
 })
 
@@ -99,6 +100,28 @@ describe('TripJournalPage', () => {
     expect(within(entry).getByText('Ferry at dawn.')).toBeInTheDocument()
     // "What happened" is built from done items.
     expect(within(entry).getByText('Gorée', { selector: 'li' })).toBeInTheDocument()
+  })
+
+  it('reads the journal in another language, leaving the text as written', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.translateTexts).mockImplementation(async (texts) =>
+      texts.map((t) => ({ text: t === '' ? '' : `PT: ${t}`, source: t === '' ? '' : 'en' })),
+    )
+    render(
+      <MemoryRouter>
+        <TripJournalPage />
+      </MemoryRouter>,
+    )
+    const entry = await screen.findByRole('article', { name: 'Day 1' })
+    await user.click(screen.getByRole('button', { name: 'Read in…' }))
+    await user.click(screen.getByRole('button', { name: /Português/ }))
+    expect(await within(entry).findByText('PT: Ferry at dawn.')).toBeInTheDocument()
+    expect(screen.getByText('Translated from English')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Read in Português' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show original' }))
+    expect(within(entry).getByText('Ferry at dawn.')).toBeInTheDocument()
+    expect(localStorage.getItem('khiimori:journal-lang')).toBe('null')
   })
 
   it('switches between Days and Photos views', async () => {

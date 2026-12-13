@@ -16,6 +16,8 @@ import {
   sessionSecret,
 } from './secrets'
 import { mediaBucket } from './storage'
+import { project } from './config'
+import { translateApi } from './services'
 
 const cfg = new pulumi.Config()
 
@@ -56,6 +58,16 @@ export const bucketAccess = new gcp.storage.BucketIAMMember('run-bucket-access',
   role: 'roles/storage.objectUser',
   member,
 })
+
+// Cloud Translation: the API translates journal text and People notes for
+// reading in another language. cloudtranslate.user only allows translating
+// (no glossaries, models or other admin), and it's project-level because the
+// API has no narrower resource to grant on.
+export const translateAccess = new gcp.projects.IAMMember(
+  'run-translate',
+  { project, role: 'roles/cloudtranslate.user', member },
+  { dependsOn: [translateApi] },
+)
 
 // Self-impersonation: allow the runtime SA to sign blobs *as itself* via the
 // IAM credentials API. Cloud Run has no exported private key, so generating
