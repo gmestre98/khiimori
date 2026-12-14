@@ -5,10 +5,7 @@ import type { Day } from '../lib/api'
 import { buildDayMetas, type DayMeta } from '../trips/tripDays'
 import { GuestMode } from './GuestMode'
 import { removePeopleNote, usePeople, type ShownNote } from './peopleStore'
-import { deviceLanguage, englishName, languageName } from '../translate/languages'
-import { useTranslations } from '../translate/translate'
-import { LANG_KEY } from '../translate/useJournalLanguage'
-import '../translate/translate.css'
+import { NoteText } from '../translate/NoteTranslate'
 import './people.css'
 
 // The People views: notes left by people the traveller met. On a day they sit
@@ -53,17 +50,6 @@ export function PeopleNoteCard({ note, onOpen }: { note: ShownNote; onOpen: () =
   )
 }
 
-// readingLanguage is the language the journal is read in, or else the phone's.
-function readingLanguage(): string {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LANG_KEY) ?? 'null') as string | null
-    if (saved) return saved
-  } catch {
-    // fall back to the phone's language
-  }
-  return deviceLanguage()
-}
-
 // PeopleNoteSheet shows one note in full, with delete for those who can edit.
 function PeopleNoteSheet({
   tripId,
@@ -78,13 +64,6 @@ function PeopleNoteSheet({
 }) {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Notes show as they were written; Translate shows them in the language the
-  // journal is read in (or the phone's), and Show original goes back.
-  const [translating, setTranslating] = useState(false)
-  const target = readingLanguage()
-  const tr = useTranslations(note.body ? [note.body] : [], translating ? target : null)
-  const translated = translating ? tr.result.get(note.body) : undefined
-  const sameLanguage = translated !== undefined && translated.source === target
   const who = byline(note)
   async function handleDelete() {
     try {
@@ -104,40 +83,7 @@ function PeopleNoteSheet({
         {note.drawing_url && (
           <img src={note.drawing_url} alt="Drawing" className="people-sheet-drawing" />
         )}
-        {note.body && (
-          <p className="people-sheet-body">
-            “{translated && !sameLanguage ? translated.text : note.body}”
-          </p>
-        )}
-        {note.body && (
-          <div className="translate-note-toggle" role="status">
-            {!translating ? (
-              <>
-                <span>Original</span>
-                <button type="button" onClick={() => setTranslating(true)}>
-                  Translate to {languageName(target)}
-                </button>
-              </>
-            ) : (
-              <>
-                <span>
-                  {tr.status === 'loading'
-                    ? 'Translating…'
-                    : sameLanguage
-                      ? `Already in ${englishName(target)}`
-                      : translated
-                        ? `Translated from ${englishName(translated.source)}`
-                        : tr.status === 'offline'
-                          ? 'Can’t translate offline'
-                          : 'Couldn’t translate right now'}
-                </span>
-                <button type="button" onClick={() => setTranslating(false)}>
-                  Show original
-                </button>
-              </>
-            )}
-          </div>
-        )}
+        {note.body && <NoteText body={note.body} />}
         <p className="people-sheet-who">
           {who || 'Someone you met'}
           {note.waiting ? ' · waiting to sync' : ''}

@@ -200,9 +200,10 @@ describe('people on a day', () => {
     expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
     expect(api.translateTexts).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: 'Translate to English' }))
+    expect(screen.getByRole('button', { name: 'Language: English. Change' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Translate to' }))
     await waitFor(() => expect(sheet).toHaveTextContent('Come back for the jazz festival!'))
-    expect(sheet).toHaveTextContent('Translated from French')
+    expect(sheet).toHaveTextContent('From French into English')
     expect(api.translateTexts).toHaveBeenCalledWith(
       ['Reviens pour le festival de jazz !'],
       'en',
@@ -212,6 +213,43 @@ describe('people on a day', () => {
     await user.click(screen.getByRole('button', { name: 'Show original' }))
     expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
     localStorage.removeItem('khiimori:journal-lang')
+    localStorage.removeItem('khiimori:note-lang')
+    localStorage.removeItem('khiimori:note-langs-recent')
+  })
+
+  it('picks the language a note translates to, without changing the journal’s', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPeople).mockResolvedValue([
+      saved({ id: 'n-fr2', body: 'Merci pour le thé !' }),
+    ])
+    vi.mocked(api.translateTexts).mockImplementation(async (_texts, target) => [
+      { text: target === 'es' ? '¡Gracias por el té!' : 'Obrigado pelo chá!', source: 'fr' },
+    ])
+    render(<DayPeople tripId="trip-1" day={day} canEdit />)
+    await user.click(await screen.findByRole('button', { name: 'Note from Awa' }))
+    const sheet = screen.getByRole('dialog')
+    await user.click(screen.getByRole('button', { name: /^Language: .*Change$/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'More languages…' }))
+    await user.type(screen.getByLabelText('Search languages'), 'span')
+    await user.click(screen.getByRole('menuitemradio', { name: /Español/ }))
+    await waitFor(() => expect(sheet).toHaveTextContent('¡Gracias por el té!'))
+    expect(sheet).toHaveTextContent('From French into Español')
+    expect(api.translateTexts).toHaveBeenLastCalledWith(
+      ['Merci pour le thé !'],
+      'es',
+      expect.anything(),
+    )
+    expect(localStorage.getItem('khiimori:note-lang')).toBe('"es"')
+    expect(localStorage.getItem('khiimori:journal-lang')).toBeNull()
+
+    // Switch straight from the translation, picking a recent one.
+    await user.click(screen.getByRole('button', { name: 'Language: Español. Change' }))
+    expect(screen.getByRole('menuitemradio', { name: /Español/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    localStorage.removeItem('khiimori:note-lang')
+    localStorage.removeItem('khiimori:note-langs-recent')
   })
 
   it('hides the ask button for people who can only read', async () => {
