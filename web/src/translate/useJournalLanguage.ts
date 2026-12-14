@@ -39,18 +39,18 @@ export function useJournalLanguage() {
 }
 
 // Notes from People have their own translation language, separate from the
-// journal's: picking one for a note never changes how the journal reads.
+// journal's: picking one for a note never changes how the journal reads. Only
+// the last two languages picked are offered again.
 const NOTE_LANG_KEY = 'khiimori:note-lang'
 const NOTE_RECENT_KEY = 'khiimori:note-langs-recent'
+export const NOTE_RECENT_MAX = 2
 
-export function useNoteLanguage(fallback: string) {
-  const [lang, setLangState] = useState<string>(
-    () => load<string | null>(NOTE_LANG_KEY, null) ?? fallback,
+export function useNoteLanguage() {
+  const [recent, setRecent] = useState<string[]>(() =>
+    load<string[]>(NOTE_RECENT_KEY, []).slice(0, NOTE_RECENT_MAX),
   )
-  const [recent, setRecent] = useState<string[]>(() => load<string[]>(NOTE_RECENT_KEY, []))
-  function setLang(next: string) {
-    setLangState(next)
-    const list = [next, ...recent.filter((c) => c !== next)].slice(0, 4)
+  function pick(next: string) {
+    const list = [next, ...recent.filter((c) => c !== next)].slice(0, NOTE_RECENT_MAX)
     setRecent(list)
     try {
       localStorage.setItem(NOTE_LANG_KEY, JSON.stringify(next))
@@ -59,5 +59,5 @@ export function useNoteLanguage(fallback: string) {
       // not kept beyond this visit
     }
   }
-  return { lang, setLang, recent }
+  return { recent, pick }
 }

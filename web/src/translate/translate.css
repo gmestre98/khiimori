@@ -35,8 +35,7 @@
   font-size: 13px;
   color: var(--muted);
 }
-.translate-banner button,
-.translate-note-toggle button {
+.translate-banner button {
   flex: none;
   min-height: 36px;
   padding: 0;
@@ -111,22 +110,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.translate-note-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--bg);
-  font-size: 13px;
-  color: var(--muted);
-}
-.translate-note-toggle span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 .journal-tools {
   display: flex;
   flex-wrap: wrap;
@@ -135,22 +118,33 @@
   gap: 10px;
   margin-bottom: 12px;
 }
-.translate-note-actions,
-.translate-note-status {
-  display: inline-flex;
+.translate-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.translate-note-row {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
-.translate-note-toggle .translate-lang-pill {
+.translate-note-status {
+  font-size: 13px;
+  color: var(--muted);
+}
+.translate-lang-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  min-height: 32px;
-  padding: 0 10px;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
   border-radius: 999px;
   background: var(--accent-tint);
   color: var(--accent-press);
+  font: 600 14px var(--font);
+  cursor: pointer;
 }
 .translate-chevron {
   width: 14px;
@@ -165,7 +159,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: -6px;
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -193,15 +186,6 @@
 .translate-menu-item .translate-option-sub {
   font-size: 12px;
   font-weight: 400;
-}
-.translate-menu-more {
-  color: var(--accent);
-  font-weight: 600;
-}
-.translate-menu-sep {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--line);
 }
 .translate-menu .translate-search {
   margin: 4px 0;

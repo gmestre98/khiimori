@@ -1,168 +1,151 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { deviceLanguage, englishName, LANGUAGES, languageName } from './languages'
 import { useTranslations } from './translate'
-import { LANG_KEY, useNoteLanguage } from './useJournalLanguage'
+import { LANG_KEY, NOTE_RECENT_MAX, useNoteLanguage } from './useJournalLanguage'
 import './translate.css'
 
-// The language notes translate to before one is picked: the journal's reading
-// language, or else the phone's.
-function defaultNoteLanguage(): string {
+// Languages to suggest before any has been picked for notes: the journal's
+// reading language, the phone's, then English.
+function suggestions(): string[] {
+  let journal: string | null = null
   try {
-    const saved = JSON.parse(localStorage.getItem(LANG_KEY) ?? 'null') as string | null
-    if (saved) return saved
+    journal = JSON.parse(localStorage.getItem(LANG_KEY) ?? 'null') as string | null
   } catch {
-    // fall back to the phone's language
+    // no journal language
   }
-  return deviceLanguage()
+  return [journal, deviceLanguage(), 'en'].filter((c): c is string => !!c)
 }
 
+const GLOBE = (
+  <svg viewBox="0 0 24 24" aria-hidden="true" className="translate-globe">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18" />
+  </svg>
+)
 const CHEVRON = (
   <svg viewBox="0 0 24 24" aria-hidden="true" className="translate-chevron">
     <path d="M6 9l6 6 6-6" />
   </svg>
 )
+const CHECK = (
+  <svg viewBox="0 0 24 24" aria-hidden="true" className="translate-check">
+    <path d="M5 12l5 5L20 7" />
+  </svg>
+)
 
-// NoteText shows a People note as it was written, with "Translate to
-// [language ▾]": tapping the words translates, tapping the language picks
-// another one (recent ones first, any language under "More languages…").
+// NoteText shows a People note as it was written, with one "Translate ▾"
+// button. Its menu offers the last two languages used, Original, and a search
+// for any other language; once translated the button names the language.
 export function NoteText({ body }: { body: string }) {
-  const [fallback] = useState(defaultNoteLanguage)
-  const { lang, setLang, recent } = useNoteLanguage(fallback)
-  const [translating, setTranslating] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [more, setMore] = useState(false)
+  const { recent, pick } = useNoteLanguage()
+  const [lang, setLang] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const tr = useTranslations([body], translating ? lang : null)
-  const translated = translating ? tr.result.get(body) : undefined
+  const boxRef = useRef<HTMLDivElement>(null)
+  const tr = useTranslations([body], lang)
+  const translated = lang ? tr.result.get(body) : undefined
   const sameLanguage = translated !== undefined && translated.source === lang
 
-  const quick = [...new Set([lang, ...recent, fallback, deviceLanguage(), 'en'])].slice(0, 4)
-  const q = query.trim().toLowerCase()
-  const all = LANGUAGES.filter(
-    (l) => !q || l.native.toLowerCase().includes(q) || l.english.toLowerCase().includes(q),
-  )
+  // The menu closes when you tap anywhere else.
+  useEffect(() => {
+    if (!open) return
+    function onDown(e: PointerEvent) {
+      if (!boxRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [open])
 
-  function pick(code: string) {
+  const quick = [...new Set([...recent, ...suggestions()])].slice(0, NOTE_RECENT_MAX)
+  const q = query.trim().toLowerCase()
+  const matches = q
+    ? LANGUAGES.filter(
+        (l) => l.native.toLowerCase().includes(q) || l.english.toLowerCase().includes(q),
+      )
+    : []
+
+  function choose(code: string | null) {
     setLang(code)
-    setTranslating(true)
-    setMenuOpen(false)
-    setMore(false)
+    if (code) pick(code)
+    setOpen(false)
     setQuery('')
   }
 
-  const pill = (
+  const item = (code: string | null, title: string, sub?: string) => (
     <button
+      key={code ?? 'original'}
       type="button"
-      className="translate-lang-pill"
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      aria-label={`Language: ${languageName(lang)}. Change`}
-      onClick={() => setMenuOpen((o) => !o)}
+      role="menuitemradio"
+      aria-checked={lang === code}
+      className="translate-menu-item"
+      onClick={() => choose(code)}
     >
-      {languageName(lang)}
-      {CHEVRON}
+      <span>
+        {title}
+        {sub && <span className="translate-option-sub"> {sub}</span>}
+      </span>
+      {lang === code && CHECK}
     </button>
   )
 
-  const option = (code: string, title: string, sub: string) => (
-    <button
-      key={code}
-      type="button"
-      role="menuitemradio"
-      aria-checked={translating && code === lang}
-      className="translate-menu-item"
-      onClick={() => pick(code)}
-    >
-      <span>
-        {title} <span className="translate-option-sub">{sub}</span>
-      </span>
-      {translating && code === lang && (
-        <svg viewBox="0 0 24 24" aria-hidden="true" className="translate-check">
-          <path d="M5 12l5 5L20 7" />
-        </svg>
-      )}
-    </button>
-  )
+  const status = !lang
+    ? null
+    : tr.status === 'loading'
+      ? 'Translating…'
+      : sameLanguage
+        ? `already in ${englishName(lang)}`
+        : translated
+          ? `from ${englishName(translated.source)}`
+          : tr.status === 'offline'
+            ? 'can’t translate offline'
+            : 'couldn’t translate right now'
 
   return (
     <>
       <p className="people-sheet-body">“{translated && !sameLanguage ? translated.text : body}”</p>
-      <div className="translate-note-toggle" role="status">
-        {!translating ? (
-          <>
-            <span>Original</span>
-            <span className="translate-note-actions">
-              <button type="button" onClick={() => setTranslating(true)}>
-                Translate to
-              </button>
-              {pill}
+      <div className="translate-note" ref={boxRef}>
+        <div className="translate-note-row">
+          <button
+            type="button"
+            className="translate-lang-pill"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {GLOBE}
+            {lang ? languageName(lang) : 'Translate'}
+            {CHEVRON}
+          </button>
+          {status && (
+            <span className="translate-note-status" role="status">
+              {status}
             </span>
-          </>
-        ) : (
-          <>
-            <span className="translate-note-status">
-              {tr.status === 'loading' ? (
-                'Translating…'
-              ) : sameLanguage ? (
-                <>Already in {pill}</>
-              ) : translated ? (
-                <>
-                  From {englishName(translated.source)} into {pill}
-                </>
-              ) : (
-                <>
-                  {tr.status === 'offline'
-                    ? 'Can’t translate offline into'
-                    : 'Couldn’t translate into'}{' '}
-                  {pill}
-                </>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setTranslating(false)
-                setMenuOpen(false)
-              }}
-            >
-              Show original
-            </button>
-          </>
-        )}
-      </div>
-      {menuOpen && (
-        <div className="translate-menu" role="menu" aria-label="Translate to">
-          {quick.map((c) => option(c, languageName(c), englishName(c)))}
-          <div className="translate-menu-sep" />
-          {!more ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="translate-menu-item translate-menu-more"
-              onClick={() => setMore(true)}
-            >
-              More languages…
-            </button>
-          ) : (
-            <>
-              <input
-                className="translate-search"
-                aria-label="Search languages"
-                placeholder="Any language"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                autoComplete="off"
-              />
+          )}
+        </div>
+        {open && (
+          <div className="translate-menu" role="menu" aria-label="Show this note in">
+            {quick.map((c) => item(c, languageName(c)))}
+            {item(null, 'Original')}
+            <input
+              className="translate-search"
+              aria-label="Other language"
+              placeholder="Other language…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoComplete="off"
+            />
+            {q && (
               <div className="translate-menu-all">
-                {all.map((l) => option(l.code, l.native, l.english))}
-                {all.length === 0 && (
+                {matches.map((l) => item(l.code, l.native, l.english))}
+                {matches.length === 0 && (
                   <p className="translate-sheet-hint">No language matches “{query}”.</p>
                 )}
               </div>
-            </>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+      </div>
     </>
   )
 }
