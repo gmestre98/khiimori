@@ -40,10 +40,10 @@ export function PeopleNoteCard({ note, onOpen }: { note: ShownNote; onOpen: () =
       onClick={onOpen}
       aria-label={`Note${note.author_name ? ` from ${note.author_name}` : ''}`}
     >
+      {note.body && <span className="people-card-body">“{note.body}”</span>}
       {note.drawing_url && (
         <img src={note.drawing_url} alt="" className="people-card-drawing" loading="lazy" />
       )}
-      {note.body && <span className="people-card-body">“{note.body}”</span>}
       {who && <span className="people-card-who">{who.toUpperCase()}</span>}
       {note.waiting && <span className="people-card-chip">Waiting to sync</span>}
     </button>
@@ -80,10 +80,11 @@ function PeopleNoteSheet({
       title={note.author_name ? `Note from ${note.author_name}` : 'Note'}
     >
       <div className="people-sheet">
+        {/* Words first, then the drawing below them. */}
+        {note.body && <NoteText body={note.body} />}
         {note.drawing_url && (
           <img src={note.drawing_url} alt="Drawing" className="people-sheet-drawing" />
         )}
-        {note.body && <NoteText body={note.body} />}
         <p className="people-sheet-who">
           {who || 'Someone you met'}
           {note.waiting ? ' · waiting to sync' : ''}

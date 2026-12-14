@@ -219,6 +219,28 @@ describe('people on a day', () => {
     localStorage.removeItem('khiimori:note-langs-recent')
   })
 
+  it('shows the words first and the drawing below them', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPeople).mockResolvedValue([
+      saved({ id: 'n-draw', body: 'A tiny boat for you', drawing_url: '/d/boat.png' }),
+    ])
+    render(<DayPeople tripId="trip-1" day={day} canEdit />)
+    const card = await screen.findByRole('button', { name: 'Note from Awa' })
+    const cardText = within(card).getByText('“A tiny boat for you”')
+    expect(cardText.compareDocumentPosition(card.querySelector('img')!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    await user.click(card)
+    const sheet = screen.getByRole('dialog')
+    const words = within(sheet).getByText('“A tiny boat for you”')
+    const translate = within(sheet).getByRole('button', { name: 'Translate' })
+    const drawing = within(sheet).getByRole('img', { name: 'Drawing' })
+    expect(words.compareDocumentPosition(translate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      translate.compareDocumentPosition(drawing) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('offers only the last two languages, searching for any other', async () => {
     const user = userEvent.setup()
     localStorage.setItem('khiimori:note-langs-recent', JSON.stringify(['pt', 'en', 'de', 'it']))
