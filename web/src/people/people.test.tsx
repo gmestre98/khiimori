@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { IDBFactory } from 'fake-indexeddb'
 import * as api from '../lib/api'
@@ -200,54 +200,55 @@ describe('people on a day', () => {
     expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
     expect(api.translateTexts).not.toHaveBeenCalled()
 
-    expect(screen.getByRole('button', { name: 'Language: English. Change' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Translate to' }))
-    await waitFor(() => expect(sheet).toHaveTextContent('Come back for the jazz festival!'))
-    expect(sheet).toHaveTextContent('From French into English')
-    expect(api.translateTexts).toHaveBeenCalledWith(
-      ['Reviens pour le festival de jazz !'],
-      'en',
-      expect.anything(),
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Original' })).toHaveAttribute(
+      'aria-checked',
+      'true',
     )
+    await user.click(screen.getByRole('menuitemradio', { name: 'English' }))
+    await waitFor(() => expect(sheet).toHaveTextContent('Come back for the jazz festival!'))
+    expect(sheet).toHaveTextContent('from French')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Show original' }))
+    await user.click(screen.getByRole('button', { name: 'English' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'Original' }))
     expect(sheet).toHaveTextContent('Reviens pour le festival de jazz !')
+    expect(screen.getByRole('button', { name: 'Translate' })).toBeInTheDocument()
     localStorage.removeItem('khiimori:journal-lang')
     localStorage.removeItem('khiimori:note-lang')
     localStorage.removeItem('khiimori:note-langs-recent')
   })
 
-  it('picks the language a note translates to, without changing the journal’s', async () => {
+  it('offers only the last two languages, searching for any other', async () => {
     const user = userEvent.setup()
+    localStorage.setItem('khiimori:note-langs-recent', JSON.stringify(['pt', 'en', 'de', 'it']))
     vi.mocked(api.listPeople).mockResolvedValue([
       saved({ id: 'n-fr2', body: 'Merci pour le thé !' }),
     ])
-    vi.mocked(api.translateTexts).mockImplementation(async (_texts, target) => [
-      { text: target === 'es' ? '¡Gracias por el té!' : 'Obrigado pelo chá!', source: 'fr' },
-    ])
+    vi.mocked(api.translateTexts).mockResolvedValue([{ text: '¡Gracias por el té!', source: 'fr' }])
     render(<DayPeople tripId="trip-1" day={day} canEdit />)
     await user.click(await screen.findByRole('button', { name: 'Note from Awa' }))
     const sheet = screen.getByRole('dialog')
-    await user.click(screen.getByRole('button', { name: /^Language: .*Change$/ }))
-    await user.click(screen.getByRole('menuitem', { name: 'More languages…' }))
-    await user.type(screen.getByLabelText('Search languages'), 'span')
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+    const names = screen.getAllByRole('menuitemradio').map((b) => b.textContent)
+    expect(names).toEqual(['Português', 'English', 'Original'])
+
+    await user.type(screen.getByLabelText('Other language'), 'span')
     await user.click(screen.getByRole('menuitemradio', { name: /Español/ }))
     await waitFor(() => expect(sheet).toHaveTextContent('¡Gracias por el té!'))
-    expect(sheet).toHaveTextContent('From French into Español')
     expect(api.translateTexts).toHaveBeenLastCalledWith(
       ['Merci pour le thé !'],
       'es',
       expect.anything(),
     )
-    expect(localStorage.getItem('khiimori:note-lang')).toBe('"es"')
+    expect(localStorage.getItem('khiimori:note-langs-recent')).toBe('["es","pt"]')
     expect(localStorage.getItem('khiimori:journal-lang')).toBeNull()
 
-    // Switch straight from the translation, picking a recent one.
-    await user.click(screen.getByRole('button', { name: 'Language: Español. Change' }))
-    expect(screen.getByRole('menuitemradio', { name: /Español/ })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
+    // Tapping outside closes the menu.
+    await user.click(screen.getByRole('button', { name: 'Español' }))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    await user.click(within(sheet).getByText('Awa · Saint-Louis'))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     localStorage.removeItem('khiimori:note-lang')
     localStorage.removeItem('khiimori:note-langs-recent')
   })
