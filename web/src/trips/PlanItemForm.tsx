@@ -5,7 +5,7 @@ import { Button, FormField, Input, Select } from '../components/ui'
 import { Icon } from '../components/ui/Icon'
 import { LocationField } from './LocationField'
 import { AddToPlanSheet } from './AddToPlanSheet'
-import { useVisibleViewport } from './useVisibleViewport'
+import { useKeepFocusedVisible, useVisibleViewport } from './useVisibleViewport'
 import { StatusOptions } from './StatusChip'
 import { normalizeBooking } from './booking'
 import { MAX_SPLIT_PARTS, splitAmount } from './splitAmount'
@@ -59,6 +59,7 @@ export function BottomSheet({
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(open, dialogRef)
   const box = useVisibleViewport(open)
+  useKeepFocusedVisible(dialogRef, box)
 
   // Lock body scroll while the sheet is open.
   useEffect(() => {
