@@ -11,7 +11,7 @@ import { chipText, chipTone, happenedOf } from './statusModel'
 import { bookingOfItem, itemCounts, itemCountsAsSpent } from './booking'
 import { packageForItem, usePackages } from './packages'
 import { euroWhole } from '../lib/format'
-import { useVisibleViewport } from './useVisibleViewport'
+import { useKeepFocusedVisible, useVisibleViewport } from './useVisibleViewport'
 import {
   AUTO_SAVE_DEBOUNCE_MS,
   fieldsFromItem,
@@ -56,6 +56,7 @@ export function PlanItemDetails({
   useFocusTrap(true, panelRef)
   const actions = usePlanItemActions({ tripId, onUpdated, onRemoved, onAdded })
   const box = useVisibleViewport(true)
+  useKeepFocusedVisible(panelRef, box)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<'idle' | 'move' | 'delete'>('idle')

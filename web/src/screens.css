@@ -885,7 +885,9 @@
 }
 .details-panel {
   width: 100%;
-  max-height: 94dvh;
+  /* Never taller than the space above the keyboard (the overlay follows it),
+     so the top — where you type — can't slide off screen. */
+  max-height: min(94dvh, calc(100% - 8px));
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -958,7 +960,9 @@
 }
 .details-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 20px calc(24px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
