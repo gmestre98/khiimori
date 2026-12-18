@@ -3,8 +3,11 @@ package export
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fakeFetcher returns canned bytes per ref and records the refs it was asked for.
@@ -150,5 +153,76 @@ func TestRender_EmbedsPhotoImgAndOmittedNote(t *testing.T) {
 	}
 	if !strings.Contains(html, "2 photo(s) were left out") {
 		t.Error("omitted-photos note not rendered")
+	}
+}
+
+// slowFetcher is safe for concurrent use and records the peak number of
+// simultaneous fetches.
+type slowFetcher struct {
+	size           int
+	active, peak   atomic.Int32
+	fetched        atomic.Int32
+	perFetchMillis int
+}
+
+func (f *slowFetcher) FetchImage(_ context.Context, ref string) (string, []byte, error) {
+	f.fetched.Add(1)
+	n := f.active.Add(1)
+	defer f.active.Add(-1)
+	for {
+		p := f.peak.Load()
+		if n <= p || f.peak.CompareAndSwap(p, n) {
+			break
+		}
+	}
+	time.Sleep(time.Duration(f.perFetchMillis) * time.Millisecond)
+	return "image/jpeg", []byte(ref + strings.Repeat("x", f.size-len(ref))), nil
+}
+
+func TestEmbedPhotos_FetchesInParallelAndKeepsOrder(t *testing.T) {
+	photos := make([]Photo, 40)
+	for i := range photos {
+		photos[i].ThumbnailURL = fmt.Sprintf("thumb-%02d", i)
+	}
+	m := modelWithPhotos(photos...)
+	f := &slowFetcher{size: 9, perFetchMillis: 5}
+	// Each photo is 12 bytes encoded, so 30 of the 40 fit.
+	EmbedPhotos(context.Background(), m, f, EmbedOptions{Include: true, MaxTotalBytes: 360, Concurrency: 8})
+
+	for i, p := range m.Days[0].Journal.Photos {
+		want := ""
+		if i < 30 {
+			want = dataURI("image/jpeg", []byte(p.ThumbnailURL+"x"))
+		}
+		if p.Data != want {
+			t.Errorf("photo %d: Data = %q, want %q", i, p.Data, want)
+		}
+	}
+	if m.PhotosOmitted != 10 {
+		t.Errorf("PhotosOmitted = %d, want 10", m.PhotosOmitted)
+	}
+	if p := f.peak.Load(); p < 2 || p > 8 {
+		t.Errorf("peak concurrency = %d, want 2..8", p)
+	}
+	if n := f.fetched.Load(); n != 32 {
+		t.Errorf("fetched %d photos, want to stop after the batch that overflowed (32)", n)
+	}
+}
+
+func TestEmbedPhotos_LargeOriginalDoesNotPushOutThumbnails(t *testing.T) {
+	m := modelWithPhotos(Photo{StorageURL: "original"}, Photo{ThumbnailURL: "a"}, Photo{ThumbnailURL: "b"})
+	f := &fakeFetcher{byRef: map[string]fetchResult{
+		"original": {ct: "image/jpeg", data: make([]byte, 60)},
+		"a":        {ct: "image/jpeg", data: make([]byte, 6)},
+		"b":        {ct: "image/jpeg", data: make([]byte, 6)},
+	}}
+	EmbedPhotos(context.Background(), m, f, EmbedOptions{Include: true, MaxTotalBytes: 20})
+
+	ps := m.Days[0].Journal.Photos
+	if ps[1].Data == "" || ps[2].Data == "" {
+		t.Error("thumbnails after a large original should still be embedded")
+	}
+	if ps[0].Data != "" || m.PhotosOmitted != 1 {
+		t.Errorf("original embedded = %v, omitted = %d; want left out and counted", ps[0].Data != "", m.PhotosOmitted)
 	}
 }

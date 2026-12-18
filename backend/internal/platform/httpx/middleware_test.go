@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gmestre98/khiimori/backend/internal/platform/config"
 	platformlog "github.com/gmestre98/khiimori/backend/internal/platform/log"
@@ -198,5 +199,31 @@ func TestRecoveryReturns500AndLogs(t *testing.T) {
 	// The panic value must not leak into the client response body.
 	if bytes.Contains(rec.Body.Bytes(), []byte("kaboom")) {
 		t.Errorf("panic value leaked to client: %s", rec.Body.Bytes())
+	}
+}
+
+// A handler that outlasts the server's write timeout must be able to extend its
+// own deadline through the logging middleware; without Unwrap the client gets a
+// dropped connection instead of the response.
+func TestLoggingLetsHandlersExtendWriteDeadline(t *testing.T) {
+	logger := platformlog.New(config.Config{LogLevel: config.LevelError}, &bytes.Buffer{})
+	srv := httptest.NewUnstartedServer(Logging(logger, "")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Errorf("SetWriteDeadline: %v", err)
+		}
+		time.Sleep(150 * time.Millisecond)
+		_, _ = w.Write([]byte("done"))
+	})))
+	srv.Config.WriteTimeout = 50 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("response was cut off: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", resp.StatusCode)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -175,5 +176,79 @@ func TestCreateDoc_MissingIDInResponseErrors(t *testing.T) {
 	_, _, err := clientFor(srv).CreateDoc(context.Background(), staticTS{}, "T", "", []byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "no file id") {
 		t.Errorf("err = %v, want a no-file-id error", err)
+	}
+}
+
+// resumableServer fakes Drive's two-step resumable upload and records it.
+type resumableServer struct {
+	*httptest.Server
+	initMethod, initPath, initQuery, initMeta, declaredLen string
+	putAuth                                                string
+	putLen                                                 int
+	putStatus                                              int
+}
+
+func newResumableServer(t *testing.T) *resumableServer {
+	t.Helper()
+	s := &resumableServer{putStatus: http.StatusOK}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == "/session" {
+			s.putAuth, s.putLen = r.Header.Get("Authorization"), len(body)
+			w.WriteHeader(s.putStatus)
+			_, _ = w.Write([]byte(`{"id":"file-big","webViewLink":"https://docs.google.com/d/file-big"}`))
+			return
+		}
+		s.initMethod, s.initPath, s.initQuery = r.Method, r.URL.Path, r.URL.RawQuery
+		s.initMeta, s.declaredLen = string(body), r.Header.Get("X-Upload-Content-Length")
+		w.Header().Set("Location", s.URL+"/session")
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestCreateDoc_LargeDocumentUsesResumableUpload(t *testing.T) {
+	srv := newResumableServer(t)
+	html := make([]byte, simpleUploadLimit+1)
+
+	id, link, err := clientFor(srv.Server).CreateDoc(context.Background(), staticTS{tok: "at"}, "Big trip", "folder-9", html)
+	if err != nil {
+		t.Fatalf("CreateDoc: %v", err)
+	}
+	if id != "file-big" || link != "https://docs.google.com/d/file-big" {
+		t.Errorf("id/link = %q/%q", id, link)
+	}
+	if srv.initMethod != http.MethodPost || !strings.Contains(srv.initQuery, "uploadType=resumable") {
+		t.Errorf("session request = %s ?%s", srv.initMethod, srv.initQuery)
+	}
+	if !strings.Contains(srv.initMeta, googleDocMIME) || !strings.Contains(srv.initMeta, "folder-9") {
+		t.Errorf("session metadata = %s", srv.initMeta)
+	}
+	if srv.declaredLen != strconv.Itoa(len(html)) || srv.putLen != len(html) {
+		t.Errorf("declared %s bytes, sent %d, want %d", srv.declaredLen, srv.putLen, len(html))
+	}
+	if srv.putAuth != "Bearer at" {
+		t.Errorf("upload auth = %q", srv.putAuth)
+	}
+}
+
+func TestUpdateDoc_LargeDocumentUsesResumableUpload(t *testing.T) {
+	srv := newResumableServer(t)
+	html := make([]byte, simpleUploadLimit+1)
+	if err := clientFor(srv.Server).UpdateDoc(context.Background(), staticTS{}, "file-big", html); err != nil {
+		t.Fatalf("UpdateDoc: %v", err)
+	}
+	if srv.initMethod != http.MethodPatch || srv.initPath != "/upload/drive/v3/files/file-big" {
+		t.Errorf("session request = %s %s", srv.initMethod, srv.initPath)
+	}
+	if srv.putLen != len(html) {
+		t.Errorf("sent %d bytes, want %d", srv.putLen, len(html))
+	}
+
+	// An expired session is not a deleted Doc: recreating it would duplicate it.
+	srv.putStatus = http.StatusNotFound
+	err := clientFor(srv.Server).UpdateDoc(context.Background(), staticTS{}, "file-big", html)
+	if err == nil || errors.Is(err, ErrDocMissing) {
+		t.Errorf("err = %v, want a generic error", err)
 	}
 }
