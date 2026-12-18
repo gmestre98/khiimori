@@ -44,3 +44,6 @@ Pulumi.*.yaml
 
 # Firebase CLI deploy cache (firebase.json is committed)
 .firebase/
+
+# projects-dashboard hook state (per machine)
+.claude/projects-dashboard/.state/
