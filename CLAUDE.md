@@ -4,7 +4,7 @@
 
 **Own the whole flow end to end, and just do it — don't stop to ask for approval at
 each step.** When asked to make a change, take it all the way: implement it, verify it,
-create a branch and PR, get CI green, merge, and follow the deployment through to the
+create a branch and PR, get CI green, get it through agent review, and follow the deployment through to the
 live app. Report back once it's deployed so I can test it. Only pause for confirmation
 when I explicitly say so, or when a step is genuinely destructive/irreversible beyond a
 normal merge-and-deploy (e.g. deleting data, rotating secrets, force-pushing shared
@@ -21,10 +21,14 @@ Deploy is fully automated by `.github/workflows/ci.yml` — there is no manual d
 - `main` is protected: the required checks must be green before merge (enforced for
   admins too). So the path to prod is always: branch → PR → checks green → merge →
   watch the `main` run finish.
-- Every PR is reviewed by the projects-dashboard **reviewer agent**, a separate Claude
-  session that has not seen the work. Merge only after it approves and the checks are
-  green. After 2 rounds without approval, escalate with `report.py decision`. The owner
-  does not review code.
+- **Agent review.** Every PR is reviewed by the projects-dashboard **reviewer agent**, a
+  separate Claude session that has not seen the work; it runs every hour. It answers with
+  a review that starts with "Verdict:". The owner does not review code.
+  - Open the PR, subscribe to its activity, run `report.py waiting "<PR link>"` and end the turn.
+  - "Verdict: approved": the reviewer merges once the checks are green. Follow the deploy on
+    `main`, then report `shipped`. Don't merge your own PR.
+  - "Verdict: changes needed": fix it on the same branch and wait for the next review.
+  - "Verdict: for the owner": escalate with `report.py decision`.
 - Web app: https://intricate-reef-424222-d6-web.web.app · API served same-origin at `/api`.
 
 ## Local UI development
