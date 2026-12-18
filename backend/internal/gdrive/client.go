@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +30,14 @@ const googleDocMIME = "application/vnd.google-apps.document"
 const defaultBaseURL = "https://www.googleapis.com"
 
 // requestTimeout bounds a single Drive call (an HTML upload + conversion).
-const requestTimeout = 60 * time.Second
+// Google converts the document before answering, which takes minutes rather than
+// seconds for one with hundreds of photos.
+const requestTimeout = 4 * time.Minute
+
+// simpleUploadLimit is the largest document sent in a single request. Google
+// documents its simple and multipart uploads for files up to 5 MB and asks for a
+// resumable upload beyond that.
+const simpleUploadLimit = 5_000_000
 
 // Sentinel errors callers map to user-facing outcomes.
 var (
@@ -65,12 +73,7 @@ func (c *Client) CreateDoc(ctx context.Context, ts oauth2.TokenSource, name, fol
 	if folderID != "" {
 		metadata["parents"] = []string{folderID}
 	}
-	body, contentType, err := multipartRelated(metadata, html)
-	if err != nil {
-		return "", "", err
-	}
-	url := c.baseURL + "/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink"
-	resp, err := c.do(ctx, ts, http.MethodPost, url, contentType, body)
+	resp, err := c.upload(ctx, ts, metadata, html)
 	if err != nil {
 		return "", "", err
 	}
@@ -87,49 +90,108 @@ func (c *Client) CreateDoc(ctx context.Context, ts oauth2.TokenSource, name, fol
 	return out.ID, out.WebViewLink, nil
 }
 
+// upload creates a file from html, choosing the upload type by size, and returns
+// Drive's response body.
+func (c *Client) upload(ctx context.Context, ts oauth2.TokenSource, metadata map[string]any, html []byte) ([]byte, error) {
+	const path, fields = "/upload/drive/v3/files", "&fields=id,webViewLink"
+	if len(html) > simpleUploadLimit {
+		return c.resumableUpload(ctx, ts, http.MethodPost, c.baseURL+path+"?uploadType=resumable"+fields, metadata, html)
+	}
+	body, contentType, err := multipartRelated(metadata, html)
+	if err != nil {
+		return nil, err
+	}
+	return c.do(ctx, ts, http.MethodPost, c.baseURL+path+"?uploadType=multipart"+fields, contentType, body)
+}
+
+// resumableUpload opens an upload session with the metadata, then sends html to
+// the session URL Drive returns.
+func (c *Client) resumableUpload(ctx context.Context, ts oauth2.TokenSource, method, url string, metadata map[string]any, html []byte) ([]byte, error) {
+	metaJSON, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{
+		"Content-Type":            {"application/json; charset=UTF-8"},
+		"X-Upload-Content-Type":   {"text/html"},
+		"X-Upload-Content-Length": {strconv.Itoa(len(html))},
+	}
+	_, respHeader, err := c.send(ctx, ts, method, url, header, bytes.NewReader(metaJSON))
+	if err != nil {
+		return nil, err
+	}
+	session := respHeader.Get("Location")
+	if session == "" {
+		return nil, errors.New("gdrive: resumable upload returned no session url")
+	}
+	data, err := c.do(ctx, ts, http.MethodPut, session, "text/html", bytes.NewReader(html))
+	if errors.Is(err, ErrDocMissing) {
+		// Here a 404 is about the upload session, not the Doc: reporting the Doc
+		// missing would make the caller create a duplicate.
+		return nil, errors.New("gdrive: resumable upload session expired")
+	}
+	return data, err
+}
+
 // UpdateDoc replaces the contents of an existing Doc (same id, name, and parents)
 // with html. A 404 returns ErrDocMissing so the caller can recreate.
 func (c *Client) UpdateDoc(ctx context.Context, ts oauth2.TokenSource, fileID string, html []byte) error {
-	url := c.baseURL + "/upload/drive/v3/files/" + fileID + "?uploadType=media"
+	url := c.baseURL + "/upload/drive/v3/files/" + fileID
+	if len(html) > simpleUploadLimit {
+		_, err := c.resumableUpload(ctx, ts, http.MethodPatch, url+"?uploadType=resumable", map[string]any{}, html)
+		return err
+	}
+	url += "?uploadType=media"
 	_, err := c.do(ctx, ts, http.MethodPatch, url, "text/html", bytes.NewReader(html))
 	return err
 }
 
-// do performs an authorized request and returns the response body, mapping
-// Drive's error statuses to sentinels. It reads a bounded amount of the body.
+// do is send with only a content type, returning just the response body.
 func (c *Client) do(ctx context.Context, ts oauth2.TokenSource, method, url, contentType string, body io.Reader) ([]byte, error) {
+	header := http.Header{}
+	if contentType != "" {
+		header.Set("Content-Type", contentType)
+	}
+	data, _, err := c.send(ctx, ts, method, url, header, body)
+	return data, err
+}
+
+// send performs an authorized request and returns the response body and headers,
+// mapping Drive's error statuses to sentinels. It reads a bounded amount of the
+// body.
+func (c *Client) send(ctx context.Context, ts oauth2.TokenSource, method, url string, header http.Header, body io.Reader) ([]byte, http.Header, error) {
 	tok, err := ts.Token()
 	if err != nil {
-		return nil, err // e.g. a revoked grant from the token source; caller maps it
+		return nil, nil, err // e.g. a revoked grant from the token source; caller maps it
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gdrive: request: %w", err)
+		return nil, nil, fmt.Errorf("gdrive: request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		return data, nil
+		return data, resp.Header, nil
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return nil, ErrUnauthorized
+		return nil, nil, ErrUnauthorized
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, ErrDocMissing
+		return nil, nil, ErrDocMissing
 	default:
 		// Include a bounded snippet of Drive's JSON error body — it names the
 		// reason (bad metadata, unsupported conversion, quota) and carries none of
 		// our secrets, making a prod failure debuggable.
-		return nil, fmt.Errorf("gdrive: %s %s: HTTP %d: %s",
+		return nil, nil, fmt.Errorf("gdrive: %s %s: HTTP %d: %s",
 			method, endpointName(url), resp.StatusCode, snippet(data))
 	}
 }

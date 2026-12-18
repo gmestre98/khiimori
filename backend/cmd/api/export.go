@@ -64,6 +64,7 @@ type exportDeps struct {
 	mappings     *exportstore.Store
 	userMappings *exportstore.UserStore // one combined "all trips" doc per user
 	imageFetcher export.ImageFetcher    // nil when GCS is unconfigured (text-only)
+	jobs         *exportJobs            // set by registerExportRoutes
 }
 
 // registerExportRoutes mounts the export endpoint behind requireAuth, but only
@@ -72,8 +73,11 @@ func registerExportRoutes(mux *http.ServeMux, requireAuth httpx.Middleware, enab
 	if !enabled {
 		return
 	}
+	d.jobs = newExportJobs()
 	mux.Handle("POST "+ExportGoogleDocPath, requireAuth(http.HandlerFunc(d.handleExport)))
+	mux.Handle("GET "+ExportGoogleDocPath, requireAuth(http.HandlerFunc(d.handleExportStatus)))
 	mux.Handle("POST "+ExportAllGoogleDocPath, requireAuth(http.HandlerFunc(d.handleExportAll)))
+	mux.Handle("GET "+ExportAllGoogleDocPath, requireAuth(http.HandlerFunc(d.handleExportAllStatus)))
 }
 
 // exportRequest is the JSON body of an export.
@@ -83,96 +87,63 @@ type exportRequest struct {
 	FolderID      string `json:"folderId"`
 }
 
-// handleExport authorizes, builds, renders, embeds photos, resolves the folder,
-// delivers to Drive (create or update-in-place), and reports the result.
-func (d exportDeps) handleExport(w http.ResponseWriter, r *http.Request) {
-	log := platformlog.FromContext(r.Context())
-	p, ok := authn.FromContext(r.Context())
-	if !ok {
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusUnauthorized, "auth_required", "authentication required"))
-		return
-	}
-	tripID := r.PathValue("tripID")
+// exportOptions is an exportRequest with its defaults applied.
+type exportOptions struct {
+	photos, budget bool
+	folderID       string
+}
 
-	// Read access (owner/editor/viewer): export is read-only and lands in the
-	// exporting user's OWN Drive, so any trip member may export.
-	allowed, err := d.authz.Can(r.Context(), p.UserID, string(trip.ActionRead), tripID)
-	if err != nil {
-		log.Error("export: authz check", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not authorize export"))
-		return
-	}
-	if !allowed {
-		// 404 (not 403) to avoid revealing the existence of a trip the caller
-		// can't see — the project's authz convention.
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "not_found", "trip not found"))
-		return
-	}
-
+// readExportOptions parses the optional request body; both toggles default on.
+func readExportOptions(r *http.Request) exportOptions {
 	var req exportRequest
 	if r.Body != nil {
-		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) // body is optional
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
 	}
-	includePhotos := req.IncludePhotos == nil || *req.IncludePhotos // default on
-	includeBudget := req.IncludeBudget == nil || *req.IncludeBudget // default on
+	return exportOptions{
+		photos:   req.IncludePhotos == nil || *req.IncludePhotos,
+		budget:   req.IncludeBudget == nil || *req.IncludeBudget,
+		folderID: req.FolderID,
+	}
+}
 
-	// The user's Drive token — absent means "not connected".
-	ts, err := d.tokens.DriveTokenSource(r.Context(), p.UserID)
-	if errors.Is(err, auth.ErrNoDriveConnection) {
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusConflict, "drive_not_connected", "connect Google Drive to export"))
-		return
-	}
-	if err != nil {
-		log.Error("export: drive token source", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not read Drive connection"))
-		return
-	}
+// key distinguishes runs with different options.
+func (o exportOptions) key() string {
+	return fmt.Sprintf("%t|%t|%s", o.photos, o.budget, o.folderID)
+}
 
-	// Build → embed photos → render.
-	reader := exportReader{pool: d.pool, userID: p.UserID, budget: d.budget, includeBudget: includeBudget}
-	model, err := export.BuildExportModel(r.Context(), reader, tripID)
-	if err != nil {
-		log.Error("export: build model", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not assemble the trip"))
-		return
-	}
-	export.EmbedPhotos(r.Context(), &model, d.imageFetcher, export.EmbedOptions{Include: includePhotos})
-	html, err := export.Render(model)
-	if err != nil {
-		log.Error("export: render", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not render the document"))
-		return
-	}
+// photoFetchConcurrency is how many photos are read from storage at once.
+const photoFetchConcurrency = 16
 
-	// Resolve the target folder (default app folder or a Picker-supplied one).
-	folderID, folderURL, err := exportstore.ResolveFolder(
-		r.Context(), d.drive, d.folders, ts, p.UserID, req.FolderID)
-	if err != nil {
-		d.writeDriveError(w, r, "resolve folder", err)
+func (o exportOptions) embed() export.EmbedOptions {
+	return export.EmbedOptions{Include: o.photos, Concurrency: photoFetchConcurrency}
+}
+
+// handleExport authorizes and starts a trip's export, then waits for it (see
+// export_jobs.go for what happens when it takes long).
+func (d exportDeps) handleExport(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w)
+	userID, tripID, ok := d.authorizeTrip(w, r)
+	if !ok {
 		return
 	}
-
-	// Deliver: create the Doc, or update the existing one in place.
-	mapping, err := exportstore.Reconcile(r.Context(), d.mappings, driveWriter{d.drive}, ts, exportstore.ReconcileParams{
-		TripID:   tripID,
-		UserID:   p.UserID,
-		Name:     model.TripName,
-		FolderID: folderID,
-		HTML:     html,
+	opts := readExportOptions(r)
+	ts, ok := d.driveToken(w, r, userID)
+	if !ok {
+		return
+	}
+	d.startAndWait(w, r, d.mappings, tripID, userID, opts, func(ctx context.Context) (exportResult, error) {
+		return d.exportTrip(ctx, ts, userID, tripID, opts)
 	})
-	if err != nil {
-		d.writeDriveError(w, r, "deliver", err)
+}
+
+// handleExportStatus long-polls a trip export that handleExport answered 202 to.
+func (d exportDeps) handleExportStatus(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w)
+	userID, tripID, ok := d.authorizeTrip(w, r)
+	if !ok {
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"doc_url":     mapping.DocURL,
-		"folder_url":  folderURL,
-		"exported_at": time.Now().UTC().Format(time.RFC3339),
-	})
+	d.waitForStatus(w, r, d.mappings, tripID, userID)
 }
 
 // handleExportAll combines every trip the user can see into one Google Doc, in
@@ -181,56 +152,160 @@ func (d exportDeps) handleExport(w http.ResponseWriter, r *http.Request) {
 // folder-resolution + reconcile delivery, but against a per-user mapping (one
 // combined doc per user) rather than the per-trip mapping.
 func (d exportDeps) handleExportAll(w http.ResponseWriter, r *http.Request) {
-	log := platformlog.FromContext(r.Context())
+	extendWriteDeadline(w)
+	userID, ok := exportUser(w, r)
+	if !ok {
+		return
+	}
+	opts := readExportOptions(r)
+	ts, ok := d.driveToken(w, r, userID)
+	if !ok {
+		return
+	}
+	d.startAndWait(w, r, d.userMappings, "", userID, opts, func(ctx context.Context) (exportResult, error) {
+		return d.exportAll(ctx, ts, userID, opts)
+	})
+}
+
+// handleExportAllStatus long-polls an all-trips export.
+func (d exportDeps) handleExportAllStatus(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w)
+	userID, ok := exportUser(w, r)
+	if !ok {
+		return
+	}
+	d.waitForStatus(w, r, d.userMappings, "", userID)
+}
+
+// exportUser returns the signed-in user, or writes a 401.
+func exportUser(w http.ResponseWriter, r *http.Request) (string, bool) {
 	p, ok := authn.FromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusUnauthorized, "auth_required", "authentication required"))
-		return
+		return "", false
 	}
+	return p.UserID, true
+}
 
-	var req exportRequest
-	if r.Body != nil {
-		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) // body is optional
+// authorizeTrip checks that the signed-in user may read the trip in the path, or
+// writes the error response.
+func (d exportDeps) authorizeTrip(w http.ResponseWriter, r *http.Request) (userID, tripID string, ok bool) {
+	userID, ok = exportUser(w, r)
+	if !ok {
+		return "", "", false
 	}
-	includePhotos := req.IncludePhotos == nil || *req.IncludePhotos // default on
-	includeBudget := req.IncludeBudget == nil || *req.IncludeBudget // default on
+	tripID = r.PathValue("tripID")
 
-	// The user's Drive token — absent means "not connected".
-	ts, err := d.tokens.DriveTokenSource(r.Context(), p.UserID)
+	// Read access (owner/editor/viewer): export is read-only and lands in the
+	// exporting user's OWN Drive, so any trip member may export.
+	allowed, err := d.authz.Can(r.Context(), userID, string(trip.ActionRead), tripID)
+	if err != nil {
+		platformlog.FromContext(r.Context()).Error("export: authz check", "err", err.Error())
+		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not authorize export"))
+		return "", "", false
+	}
+	if !allowed {
+		// 404 (not 403) to avoid revealing the existence of a trip the caller
+		// can't see — the project's authz convention.
+		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "not_found", "trip not found"))
+		return "", "", false
+	}
+	return userID, tripID, true
+}
+
+// driveToken returns the user's Drive token source, or writes the error response;
+// an absent connection means "not connected".
+func (d exportDeps) driveToken(w http.ResponseWriter, r *http.Request, userID string) (oauth2.TokenSource, bool) {
+	// Detached from the request: the job keeps using the token source after it.
+	ts, err := d.tokens.DriveTokenSource(context.WithoutCancel(r.Context()), userID)
 	if errors.Is(err, auth.ErrNoDriveConnection) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusConflict, "drive_not_connected", "connect Google Drive to export"))
-		return
+		return nil, false
 	}
 	if err != nil {
-		log.Error("export all: drive token source", "err", err.Error())
+		platformlog.FromContext(r.Context()).Error("export: drive token source", "err", err.Error())
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not read Drive connection"))
+		return nil, false
+	}
+	return ts, true
+}
+
+// exportJobKey identifies a document: a user's trip, or (tripID "") all trips.
+func exportJobKey(userID, tripID string) string { return userID + "/" + tripID }
+
+// startAndWait starts the export job and writes its outcome, or 202.
+func (d exportDeps) startAndWait(w http.ResponseWriter, r *http.Request, store mappingGetter, tripID, userID string, opts exportOptions, run func(context.Context) (exportResult, error)) {
+	since, _, err := exportedSince(r.Context(), store, tripID, userID)
+	if err != nil {
+		platformlog.FromContext(r.Context()).Error("export: read mapping", "err", err.Error())
+		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not start the export"))
 		return
 	}
+	job := d.jobs.start(r.Context(), exportJobKey(userID, tripID), opts.key(), since, run)
+	writeWhenDone(w, r, job, exportWait)
+}
 
+// waitForStatus long-polls the job the client's since token names.
+func (d exportDeps) waitForStatus(w http.ResponseWriter, r *http.Request, store mappingGetter, tripID, userID string) {
+	since := r.URL.Query().Get("since")
+	if job := d.jobs.find(exportJobKey(userID, tripID), since); job != nil {
+		writeWhenDone(w, r, job, exportWait)
+		return
+	}
+	writeFromMapping(w, r, store, tripID, userID, since, exportWait, exportMappingPoll)
+}
+
+// exportTrip builds, embeds photos, renders, and delivers one trip. Errors are
+// already logged and safe to send to the client.
+func (d exportDeps) exportTrip(ctx context.Context, ts oauth2.TokenSource, userID, tripID string, opts exportOptions) (exportResult, error) {
+	log := platformlog.FromContext(ctx)
+	reader := exportReader{pool: d.pool, userID: userID, budget: d.budget, includeBudget: opts.budget}
+	model, err := export.BuildExportModel(ctx, reader, tripID)
+	if err != nil {
+		log.Error("export: build model", "err", err.Error())
+		return exportResult{}, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not assemble the trip")
+	}
+	export.EmbedPhotos(ctx, &model, d.imageFetcher, opts.embed())
+	html, err := export.Render(model)
+	if err != nil {
+		log.Error("export: render", "err", err.Error())
+		return exportResult{}, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not render the document")
+	}
+	return d.deliver(ctx, ts, userID, opts.folderID, func(folderID string) (exportstore.Mapping, error) {
+		return exportstore.Reconcile(ctx, d.mappings, driveWriter{d.drive}, ts, exportstore.ReconcileParams{
+			TripID:   tripID,
+			UserID:   userID,
+			Name:     model.TripName,
+			FolderID: folderID,
+			HTML:     html,
+		})
+	})
+}
+
+// exportAll does the same for every trip the user can see, in one document.
+func (d exportDeps) exportAll(ctx context.Context, ts oauth2.TokenSource, userID string, opts exportOptions) (exportResult, error) {
+	log := platformlog.FromContext(ctx)
 	// Only the trips the user is a member of — the export can never reveal a trip
 	// they can't see. No per-trip authz check needed: the query already scopes it.
-	tripIDs, err := d.userTripIDs(r.Context(), p.UserID)
+	tripIDs, err := d.userTripIDs(ctx, userID)
 	if err != nil {
 		log.Error("export all: list trips", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not list your trips"))
-		return
+		return exportResult{}, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not list your trips")
 	}
 	if len(tripIDs) == 0 {
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusUnprocessableEntity, "no_trips", "you have no trips to export"))
-		return
+		return exportResult{}, httpx.NewAPIError(http.StatusUnprocessableEntity, "no_trips", "you have no trips to export")
 	}
 
 	// Build → embed photos per trip, in list (chronological) order.
-	reader := exportReader{pool: d.pool, userID: p.UserID, budget: d.budget, includeBudget: includeBudget}
+	reader := exportReader{pool: d.pool, userID: userID, budget: d.budget, includeBudget: opts.budget}
 	trips := make([]export.Model, 0, len(tripIDs))
 	for _, id := range tripIDs {
-		model, err := export.BuildExportModel(r.Context(), reader, id)
+		model, err := export.BuildExportModel(ctx, reader, id)
 		if err != nil {
 			log.Error("export all: build model", "trip", id, "err", err.Error())
-			httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not assemble your trips"))
-			return
+			return exportResult{}, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not assemble your trips")
 		}
-		export.EmbedPhotos(r.Context(), &model, d.imageFetcher, export.EmbedOptions{Include: includePhotos})
+		export.EmbedPhotos(ctx, &model, d.imageFetcher, opts.embed())
 		trips = append(trips, model)
 	}
 
@@ -241,37 +316,35 @@ func (d exportDeps) handleExportAll(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		log.Error("export all: render", "err", err.Error())
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not render the document"))
-		return
+		return exportResult{}, httpx.NewAPIError(http.StatusInternalServerError, "server_error", "could not render the document")
 	}
-
-	folderID, folderURL, err := exportstore.ResolveFolder(
-		r.Context(), d.drive, d.folders, ts, p.UserID, req.FolderID)
-	if err != nil {
-		d.writeDriveError(w, r, "resolve folder", err)
-		return
-	}
-
 	// Deliver against the per-user mapping (one combined doc per user).
-	mapping, err := exportstore.Reconcile(r.Context(), d.userMappings, driveWriter{d.drive}, ts, exportstore.ReconcileParams{
-		UserID:   p.UserID,
-		Name:     "My travelogues",
-		FolderID: folderID,
-		HTML:     html,
+	return d.deliver(ctx, ts, userID, opts.folderID, func(folderID string) (exportstore.Mapping, error) {
+		return exportstore.Reconcile(ctx, d.userMappings, driveWriter{d.drive}, ts, exportstore.ReconcileParams{
+			UserID:   userID,
+			Name:     "My travelogues",
+			FolderID: folderID,
+			HTML:     html,
+		})
 	})
-	if err != nil {
-		d.writeDriveError(w, r, "deliver", err)
-		return
-	}
+}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"doc_url":     mapping.DocURL,
-		"folder_url":  folderURL,
-		"exported_at": time.Now().UTC().Format(time.RFC3339),
-	})
+// deliver resolves the target folder (default app folder or a Picker-supplied
+// one) and creates or updates the Doc in it.
+func (d exportDeps) deliver(ctx context.Context, ts oauth2.TokenSource, userID, suppliedFolderID string, reconcile func(folderID string) (exportstore.Mapping, error)) (exportResult, error) {
+	folderID, folderURL, err := exportstore.ResolveFolder(ctx, d.drive, d.folders, ts, userID, suppliedFolderID)
+	if err != nil {
+		return exportResult{}, driveError(ctx, "resolve folder", err)
+	}
+	mapping, err := reconcile(folderID)
+	if err != nil {
+		return exportResult{}, driveError(ctx, "deliver", err)
+	}
+	return exportResult{
+		DocURL:     mapping.DocURL,
+		FolderURL:  folderURL,
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }
 
 // userTripIDs returns the ids of every non-archived trip the user is a member of
@@ -301,16 +374,14 @@ func (d exportDeps) userTripIDs(ctx context.Context, userID string) ([]string, e
 	return ids, rows.Err()
 }
 
-// writeDriveError maps Drive/auth failures to responses: a revoked or rejected
-// grant becomes a 409 the UI turns into "reconnect"; anything else is a 502.
-func (d exportDeps) writeDriveError(w http.ResponseWriter, r *http.Request, stage string, err error) {
-	log := platformlog.FromContext(r.Context())
+// driveError maps Drive/auth failures to responses: a revoked or rejected grant
+// becomes a 409 the UI turns into "reconnect"; anything else is a 502.
+func driveError(ctx context.Context, stage string, err error) error {
 	if errors.Is(err, auth.ErrDriveDisconnected) || errors.Is(err, gdrive.ErrUnauthorized) {
-		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusConflict, "drive_reconnect_required", "reconnect Google Drive to export"))
-		return
+		return httpx.NewAPIError(http.StatusConflict, "drive_reconnect_required", "reconnect Google Drive to export")
 	}
-	log.Error("export: "+stage, "err", err.Error())
-	httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadGateway, "drive_delivery_failed", "could not reach Google Drive"))
+	platformlog.FromContext(ctx).Error("export: "+stage, "err", err.Error())
+	return httpx.NewAPIError(http.StatusBadGateway, "drive_delivery_failed", "could not reach Google Drive")
 }
 
 // --- Drive adapters ---------------------------------------------------------
@@ -344,8 +415,9 @@ func (f folderCache) SetFolderID(ctx context.Context, userID, folderID string) e
 
 // --- GCS image fetcher ------------------------------------------------------
 
-// maxPhotoFetchBytes bounds a single photo read from GCS.
-const maxPhotoFetchBytes = 8 << 20
+// maxPhotoFetchBytes bounds a single photo read from GCS. It matches the upload
+// limit, so every stored photo fits.
+const maxPhotoFetchBytes = 10 << 20
 
 // gcsImageFetcher reads a photo's bytes from a gs:// object for inline embedding.
 type gcsImageFetcher struct {
@@ -364,9 +436,13 @@ func (f gcsImageFetcher) FetchImage(ctx context.Context, ref string) (string, []
 		return "", nil, err
 	}
 	defer func() { _ = rc.Close() }()
-	data, err := io.ReadAll(io.LimitReader(rc, maxPhotoFetchBytes))
+	data, err := io.ReadAll(io.LimitReader(rc, maxPhotoFetchBytes+1))
 	if err != nil {
 		return "", nil, err
+	}
+	if len(data) > maxPhotoFetchBytes {
+		// A truncated image is a broken one; leave it out instead.
+		return "", nil, fmt.Errorf("export: photo %q is over %d bytes", key, maxPhotoFetchBytes)
 	}
 	return rc.Attrs.ContentType, data, nil
 }

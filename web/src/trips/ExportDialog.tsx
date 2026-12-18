@@ -165,6 +165,12 @@ export function ExportDialog({
               </label>
             </fieldset>
 
+            {phase.kind === 'exporting' && includePhotos && (
+              <p className="export-dialog-status" role="status">
+                With many photos this can take a few minutes.
+              </p>
+            )}
+
             {phase.kind === 'error' && (
               <p role="alert" className="auth-error">
                 {phase.message}
