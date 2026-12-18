@@ -329,9 +329,21 @@ const adminStats = {
 
 const sharingMembers = {
   members: [
-    { id: 'm1', trip_id: MOCK_CURRENT_TRIP_ID, user_id: 'mock-user', role: 'owner' },
-    { id: 'm2', trip_id: MOCK_CURRENT_TRIP_ID, user_id: 'maria', role: 'editor' },
-    { id: 'm3', trip_id: MOCK_CURRENT_TRIP_ID, user_id: 'alex', role: 'viewer' },
+    {
+      id: 'm1',
+      trip_id: MOCK_CURRENT_TRIP_ID,
+      user_id: 'mock-user',
+      role: 'owner',
+      name: 'Mock User',
+    },
+    {
+      id: 'm2',
+      trip_id: MOCK_CURRENT_TRIP_ID,
+      user_id: 'maria',
+      role: 'editor',
+      name: 'Maria Silva',
+    },
+    { id: 'm3', trip_id: MOCK_CURRENT_TRIP_ID, user_id: 'alex', role: 'viewer', name: 'Alex Kim' },
   ],
 }
 const sharingInvites = {
@@ -353,6 +365,60 @@ const journalEntry = {
   body: {
     text: 'The orange torii gates went on forever. We got lost near the top but found the best ramen of the trip on the way down.',
   },
+}
+
+// Journal: Together or Each person. Kept in localStorage so a reload keeps the
+// mode while checking the screens.
+const mockJournal = {
+  mode: (localStorage.getItem('mock-journal-mode') ?? 'together') as 'together' | 'each',
+  private: false,
+  private_users: [] as string[],
+  get has_own_entries() {
+    return this.mode === 'each'
+  },
+}
+function journalSettingsBody() {
+  return {
+    mode: mockJournal.mode,
+    private: mockJournal.private,
+    private_users: mockJournal.private_users,
+    has_own_entries: mockJournal.has_own_entries,
+  }
+}
+const MARIA_DAYS = [
+  'My feet will remember this day. Stopped for matcha twice and regret nothing.',
+  'Took the slow way round and found a tiny shrine with a cat asleep on the steps.',
+  'Rain all morning, so we hid in a bookshop. The afternoon light made up for it.',
+]
+function othersFor(dayId: string) {
+  if (mockJournal.mode !== 'each') return { voices: [] }
+  const n = [...dayId].reduce((a, c) => a + c.charCodeAt(0), 0)
+  const voices = []
+  if (dayId === DAY4_ID) {
+    voices.push({
+      id: 'jt-' + dayId,
+      day_id: dayId,
+      author_id: 'mock-user',
+      owner_id: '',
+      body: { text: 'Written together before we split the journal: arrived late, ate well.' },
+      created_at: '2026-04-04T09:00:00Z',
+      updated_at: '2026-04-04T09:00:00Z',
+      photos: [],
+    })
+  }
+  if (n % 4 !== 0) {
+    voices.push({
+      id: 'jm-' + dayId,
+      day_id: dayId,
+      author_id: 'maria',
+      owner_id: 'maria',
+      body: { text: MARIA_DAYS[n % MARIA_DAYS.length] },
+      created_at: '2026-04-04T20:00:00Z',
+      updated_at: '2026-04-04T20:00:00Z',
+      photos: [],
+    })
+  }
+  return { voices }
 }
 
 const usage = { used_bytes: 320_000_000, cap_bytes: 1_073_741_824, near_cap: false, used_pct: 30 }
@@ -740,6 +806,22 @@ function resolve(path: string, method: string, search: string, body: unknown): R
     return json({ waypoints })
   }
 
+  // Journal: Together or Each person
+  if (/^\/trips\/[^/]+\/journal\/settings$/.test(path)) {
+    if (method === 'PUT') {
+      mockJournal.mode = (body as { mode?: string })?.mode === 'each' ? 'each' : 'together'
+      localStorage.setItem('mock-journal-mode', mockJournal.mode)
+    }
+    return json(journalSettingsBody())
+  }
+  if (/^\/trips\/[^/]+\/journal\/privacy$/.test(path) && method === 'PUT') {
+    mockJournal.private = !!(body as { private?: boolean })?.private
+    mockJournal.private_users = mockJournal.private ? ['mock-user'] : []
+    return json(journalSettingsBody())
+  }
+  const others = path.match(/^\/trips\/[^/]+\/days\/([^/]+)\/journal\/others$/)
+  if (others) return json(othersFor(others[1]))
+
   // /trips/:id/days/:date/journal/photos
   if (/\/trips\/[^/]+\/days\/[^/]+\/journal\/photos/.test(path)) {
     if (method === 'GET') return json([])
@@ -904,6 +986,7 @@ const mockPeople: Record<string, unknown>[] = [
     author_name: 'Tom',
     author_from: 'Bristol, UK',
     drawing_url: '',
+    collected_by: 'maria',
     created_at: '2026-04-04T11:00:00Z',
   },
 ]

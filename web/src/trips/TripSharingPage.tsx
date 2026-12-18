@@ -14,6 +14,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
 import { ConfirmModal } from '../components/ConfirmModal'
+import { KeepItCard } from '../journal/KeepItCard'
 
 type OutletCtx = { trip: Trip }
 
@@ -255,6 +256,8 @@ export function TripSharingPage() {
             )}
           </section>
         )}
+
+        <KeepItCard tripId={id} />
 
         {/* Members list */}
         <section aria-label="Members">

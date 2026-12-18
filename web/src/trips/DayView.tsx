@@ -29,6 +29,7 @@ import { StatusChip } from './StatusChip'
 import { bookingOfItem } from './booking'
 import { happenedOf, type StatusState } from './statusModel'
 import { JournalEditor } from '../journal/JournalEditor'
+import { OtherDays, OwnDayLabel } from '../journal/OtherDays'
 import { useTripShell } from './useTripShell'
 import { QuickAddForm } from './PlanItemForm'
 import { placementText } from './placement'
@@ -879,7 +880,9 @@ function JournalPanel({
 }) {
   return (
     <section className="day-journal" aria-label="Journal" data-slot="journal">
+      <OwnDayLabel tripId={tripId} />
       <JournalEditor tripId={tripId} dayId={day.id} readOnly={false} photosFirst />
+      <OtherDays tripId={tripId} dayId={day.id} />
       <DayPeople tripId={tripId} day={day} canEdit />
       <div className="day-happened">
         <h3 className="fg-label">What happened</h3>
