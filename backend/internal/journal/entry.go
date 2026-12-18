@@ -8,9 +8,12 @@ import (
 
 // JournalEntry is a day's journal entry in journal.journal_entries.
 type JournalEntry struct {
-	ID        string
-	DayID     string
-	AuthorID  string
+	ID       string
+	DayID    string
+	AuthorID string
+	// OwnerID is whose entry this is: "" for the trip's shared ("Together")
+	// entry, else the user who keeps it as their own (Each person mode).
+	OwnerID   string
 	Body      json.RawMessage // JSONB envelope; plain {"text":"..."} for now
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -21,6 +24,7 @@ type JournalEntry struct {
 type UpsertEntry struct {
 	DayID    string
 	AuthorID string
+	OwnerID  string // "" = the shared entry; else the writer's own entry
 	Body     json.RawMessage
 }
 

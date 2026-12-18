@@ -1,0 +1,225 @@
+/* "How you keep it" (Sharing page) and who-wrote-it marks in the journal. */
+.keep-it {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 16px;
+  margin-bottom: var(--s6, 24px);
+}
+.keep-it .eyebrow {
+  margin: 12px 0 0;
+}
+.keep-it-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.keep-it-row--switch {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.keep-it-row--soon {
+  opacity: 0.5;
+}
+.keep-it-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.keep-it-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.keep-it-next {
+  margin-left: 6px;
+  font: 500 10px var(--font-mono, monospace);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.keep-it-hint,
+.keep-it-foot {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.keep-it-foot {
+  padding: 12px 0;
+  font-size: 12px;
+}
+.keep-it .segmented-btn {
+  min-height: 40px;
+}
+.keep-it .segmented-btn:disabled {
+  cursor: default;
+}
+.keep-it-switch {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface-muted);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.keep-it-switch[aria-checked='true'] {
+  background: var(--text-h);
+}
+.keep-it-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform 0.15s;
+}
+.keep-it-switch[aria-checked='true'] .keep-it-knob {
+  transform: translateX(20px);
+}
+.keep-it-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+.keep-it-sheet p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.keep-it-sheet .keep-it-note {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  font-size: 14px;
+}
+
+/* A person's mark: coloured initial, used on photos, notes and voices. */
+.jp-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  font: 600 10px var(--font);
+  line-height: 1;
+}
+.jp-photo-mark {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
+}
+.jp-voice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 10px;
+  border-left: 3px solid var(--jp-color, var(--border));
+}
+.jp-voice-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 11px var(--font-mono, monospace);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--jp-color, var(--text-secondary));
+}
+.jp-voice .journal-entry-body {
+  margin: 0;
+}
+.jp-voice--missing .jp-voice-text {
+  margin: 0;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--text-secondary);
+}
+.jp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.jp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-h);
+  font: 600 14px var(--font);
+  cursor: pointer;
+}
+.jp-chip--person {
+  padding-left: 8px;
+}
+.jp-chip[aria-pressed='true'] {
+  border-color: var(--text-h);
+  background: var(--text-h);
+  color: var(--bg, #fff);
+}
+.jp-others {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+.jp-other {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.jp-other-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.jp-other-text--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.jp-other-more {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 600 14px var(--font);
+  cursor: pointer;
+}
+.jp-own-label {
+  margin: 0 0 8px;
+}
+.people-card-mark {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+}
+.people-card {
+  position: relative;
+}

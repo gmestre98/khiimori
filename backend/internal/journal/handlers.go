@@ -34,6 +34,7 @@ type journalEntryResponse struct {
 	ID        string          `json:"id"`
 	DayID     string          `json:"day_id"`
 	AuthorID  string          `json:"author_id"`
+	OwnerID   string          `json:"owner_id"` // "" = the shared (Together) entry
 	Body      json.RawMessage `json:"body"`
 	CreatedAt string          `json:"created_at"`
 	UpdatedAt string          `json:"updated_at"`
@@ -44,6 +45,7 @@ func entryToResponse(e JournalEntry) journalEntryResponse {
 		ID:        e.ID,
 		DayID:     e.DayID,
 		AuthorID:  e.AuthorID,
+		OwnerID:   e.OwnerID,
 		Body:      e.Body,
 		CreatedAt: e.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		UpdatedAt: e.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
@@ -106,9 +108,16 @@ func (m *Module) handleUpsertEntry(w http.ResponseWriter, r *http.Request) {
 		body = json.RawMessage(`{}`)
 	}
 
+	owner, err := m.entryOwner(r.Context(), tripID, principal.UserID)
+	if err != nil {
+		platformlog.FromContext(r.Context()).Error("journal: entry owner", "err", err.Error())
+		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "internal_error", "internal error"))
+		return
+	}
 	input := UpsertEntry{
 		DayID:    dayID,
 		AuthorID: principal.UserID,
+		OwnerID:  owner,
 		Body:     body,
 	}
 	if err := input.validate(); err != nil {
@@ -142,7 +151,7 @@ func (m *Module) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entry, err := m.store.GetEntry(r.Context(), dayID)
+	entry, err := m.ownEntry(r.Context(), tripID, dayID, principal.UserID)
 	if errors.Is(err, ErrEntryNotFound) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "entry_not_found", "no journal entry for this day"))
 		return
@@ -233,7 +242,7 @@ func (m *Module) handleUploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve the entry for this day — it must exist before attaching a photo.
-	entry, err := m.store.GetEntry(r.Context(), dayID)
+	entry, err := m.ownEntry(r.Context(), tripID, dayID, principal.UserID)
 	if errors.Is(err, ErrEntryNotFound) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "entry_not_found", "no journal entry for this day"))
 		return
@@ -398,7 +407,7 @@ func (m *Module) handleDeletePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deleted, err := m.store.DeletePhotoForTrip(r.Context(), photoID, tripID)
+	deleted, err := m.store.DeletePhotoForTrip(r.Context(), photoID, tripID, principal.UserID)
 	if errors.Is(err, ErrPhotoNotFound) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "photo_not_found", "photo not found"))
 		return
@@ -437,7 +446,7 @@ func (m *Module) handleListPhotos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entry, err := m.store.GetEntry(r.Context(), dayID)
+	entry, err := m.ownEntry(r.Context(), tripID, dayID, principal.UserID)
 	if errors.Is(err, ErrEntryNotFound) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "entry_not_found", "no journal entry for this day"))
 		return

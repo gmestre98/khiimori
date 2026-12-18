@@ -5,6 +5,9 @@ import type { Day } from '../lib/api'
 import { buildDayMetas, type DayMeta } from '../trips/tripDays'
 import { GuestMode } from './GuestMode'
 import { removePeopleNote, usePeople, type ShownNote } from './peopleStore'
+import { useJournalPeople, type JournalPerson } from '../journal/journalPeople'
+import { JournalMark } from '../journal/JournalMark'
+import '../journal/journalPeople.css'
 import { NoteText } from '../translate/NoteTranslate'
 import './people.css'
 
@@ -30,7 +33,16 @@ function shortDate(date: string): string {
   })
 }
 
-export function PeopleNoteCard({ note, onOpen }: { note: ShownNote; onOpen: () => void }) {
+export function PeopleNoteCard({
+  note,
+  onOpen,
+  collector,
+}: {
+  note: ShownNote
+  onOpen: () => void
+  // With a journal each: whose journal the note is in (marked on the card).
+  collector?: JournalPerson
+}) {
   const who = byline(note)
   return (
     <button
@@ -46,6 +58,7 @@ export function PeopleNoteCard({ note, onOpen }: { note: ShownNote; onOpen: () =
       )}
       {who && <span className="people-card-who">{who.toUpperCase()}</span>}
       {note.waiting && <span className="people-card-chip">Waiting to sync</span>}
+      {collector && <JournalMark person={collector} className="people-card-mark" />}
     </button>
   )
 }
@@ -55,11 +68,14 @@ function PeopleNoteSheet({
   tripId,
   note,
   canEdit,
+  canDelete = true,
   onClose,
 }: {
   tripId: string
   note: ShownNote
   canEdit: boolean
+  // With a journal each, only who collected a note may delete it.
+  canDelete?: boolean
   onClose: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -95,6 +111,7 @@ function PeopleNoteSheet({
           </p>
         )}
         {canEdit &&
+          canDelete &&
           (confirming ? (
             <div className="people-sheet-confirm" role="group" aria-label="Delete this note?">
               <span>Delete this note? This can’t be undone.</span>
@@ -170,6 +187,7 @@ export function DayPeople({
   canEdit: boolean
 }) {
   const { notes } = usePeople(tripId)
+  const jp = useJournalPeople(tripId)
   const [open, setOpen] = useState<ShownNote | null>(null)
   const mine = (notes ?? []).filter((n) => n.day_id === day.id)
 
@@ -180,7 +198,12 @@ export function DayPeople({
           <h3 className="fg-label">People you met · {mine.length}</h3>
           <div className="day-people-strip">
             {mine.map((n) => (
-              <PeopleNoteCard key={n.id} note={n} onOpen={() => setOpen(n)} />
+              <PeopleNoteCard
+                key={n.id}
+                note={n}
+                onOpen={() => setOpen(n)}
+                collector={jp.each ? jp.person(n.collected_by ?? jp.me) : undefined}
+              />
             ))}
           </div>
         </>
@@ -191,6 +214,7 @@ export function DayPeople({
           tripId={tripId}
           note={open}
           canEdit={canEdit}
+          canDelete={!jp.each || (open.collected_by ?? jp.me) === jp.me}
           onClose={() => setOpen(null)}
         />
       )}
@@ -235,11 +259,16 @@ export function PeopleChapter({
   notes,
   metas,
   canEdit,
+  collector,
+  canDelete,
 }: {
   tripId: string
   notes: ShownNote[]
   metas: DayMeta[]
   canEdit: boolean
+  // With a journal each: whose journal each note is in, and which you may delete.
+  collector?: (note: ShownNote) => JournalPerson
+  canDelete?: (note: ShownNote) => boolean
 }) {
   const [open, setOpen] = useState<ShownNote | null>(null)
   if (notes.length === 0) return null
@@ -266,7 +295,12 @@ export function PeopleChapter({
           </span>
           <div className="people-grid">
             {dayNotes.map((n) => (
-              <PeopleNoteCard key={n.id} note={n} onOpen={() => setOpen(n)} />
+              <PeopleNoteCard
+                key={n.id}
+                note={n}
+                onOpen={() => setOpen(n)}
+                collector={collector?.(n)}
+              />
             ))}
           </div>
         </div>
@@ -276,6 +310,7 @@ export function PeopleChapter({
           tripId={tripId}
           note={open}
           canEdit={canEdit}
+          canDelete={canDelete ? canDelete(open) : true}
           onClose={() => setOpen(null)}
         />
       )}

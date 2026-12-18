@@ -349,6 +349,11 @@ func (a membershipJournalAuthzAdapter) CanWrite(ctx context.Context, userID, tri
 	return a.inner.Can(ctx, userID, string(trip.ActionWrite), tripID)
 }
 
+// CanManage (journal.Manager): only the trip owner chooses Together or Each person.
+func (a membershipJournalAuthzAdapter) CanManage(ctx context.Context, userID, tripID string) (bool, error) {
+	return a.inner.Can(ctx, userID, string(trip.ActionManage), tripID)
+}
+
 // membershipBudgetAuthzAdapter adapts *sharing.MembershipAuthorizer to budget.Authorizer.
 // CanRead allows Owner/Editor/Viewer; CanWrite allows Owner/Editor only.
 type membershipBudgetAuthzAdapter struct {

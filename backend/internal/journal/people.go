@@ -63,19 +63,23 @@ type peopleNoteResponse struct {
 	AuthorName string `json:"author_name"`
 	AuthorFrom string `json:"author_from"`
 	DrawingURL string `json:"drawing_url"`
-	CreatedAt  string `json:"created_at"`
+	// CollectedBy is the traveller on whose phone the note was written — whose
+	// journal it belongs to when the trip keeps a journal each.
+	CollectedBy string `json:"collected_by"`
+	CreatedAt   string `json:"created_at"`
 }
 
 func (m *Module) peopleNoteToResponse(ctx context.Context, n PeopleNote) peopleNoteResponse {
 	return peopleNoteResponse{
-		ID:         n.ID,
-		TripID:     n.TripID,
-		DayID:      n.DayID,
-		Body:       n.Body,
-		AuthorName: n.AuthorName,
-		AuthorFrom: n.AuthorFrom,
-		DrawingURL: m.signOrLog(ctx, n.DrawingURL),
-		CreatedAt:  n.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		ID:          n.ID,
+		CollectedBy: n.CreatedBy,
+		TripID:      n.TripID,
+		DayID:       n.DayID,
+		Body:        n.Body,
+		AuthorName:  n.AuthorName,
+		AuthorFrom:  n.AuthorFrom,
+		DrawingURL:  m.signOrLog(ctx, n.DrawingURL),
+		CreatedAt:   n.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}
 }
 
@@ -119,9 +123,26 @@ func (m *Module) handleListPeople(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "internal_error", "internal error"))
 		return
 	}
-	resp := make([]peopleNoteResponse, len(notes))
-	for i, n := range notes {
-		resp[i] = m.peopleNoteToResponse(r.Context(), n)
+	// With a journal each, notes belong to whoever collected them, and a private
+	// journal's notes stay with its keeper.
+	mode, err := m.store.TripMode(r.Context(), tripID)
+	if err != nil {
+		internalError(w, r, "journal: trip mode", err)
+		return
+	}
+	hidden := map[string]bool{}
+	if mode == ModeEach {
+		if hidden, err = m.hiddenFrom(r.Context(), tripID, principal.UserID); err != nil {
+			internalError(w, r, "journal: private users", err)
+			return
+		}
+	}
+	resp := make([]peopleNoteResponse, 0, len(notes))
+	for _, n := range notes {
+		if hidden[n.CreatedBy] {
+			continue
+		}
+		resp = append(resp, m.peopleNoteToResponse(r.Context(), n))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -288,6 +309,19 @@ func (m *Module) handleDeletePeopleNote(w http.ResponseWriter, r *http.Request) 
 	if err := m.checkWriteAccess(ctx, principal.UserID, tripID); err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	// With a journal each, only the person who collected a note may delete it.
+	mode, err := m.store.TripMode(ctx, tripID)
+	if err != nil {
+		internalError(w, r, "journal: trip mode", err)
+		return
+	}
+	if mode == ModeEach {
+		note, err := m.store.GetPeopleNote(ctx, noteID)
+		if err == nil && note.TripID == tripID && note.CreatedBy != principal.UserID {
+			httpx.WriteError(w, r, httpx.NewAPIError(http.StatusForbidden, "forbidden", "this note is in someone else's journal"))
+			return
+		}
 	}
 	deleted, err := m.store.DeletePeopleNoteForTrip(ctx, noteID, tripID)
 	if errors.Is(err, ErrPeopleNoteNotFound) {

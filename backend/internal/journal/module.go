@@ -133,6 +133,20 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /trips/{tripID}/people/{noteID}",
 		m.requireAuth(http.HandlerFunc(m.handleDeletePeopleNote)))
 
+	// Together or Each person, and private journals:
+	// GET/PUT /trips/{tripID}/journal/settings, PUT /trips/{tripID}/journal/privacy
+	mux.Handle("GET /trips/{tripID}/journal/settings",
+		m.requireAuth(http.HandlerFunc(m.handleGetSettings)))
+	mux.Handle("PUT /trips/{tripID}/journal/settings",
+		m.requireAuth(http.HandlerFunc(m.handleSetMode)))
+	mux.Handle("PUT /trips/{tripID}/journal/privacy",
+		m.requireAuth(http.HandlerFunc(m.handleSetPrivacy)))
+
+	// The day's other entries to read (shared, and each person's own):
+	// GET /trips/{tripID}/days/{dayID}/journal/others
+	mux.Handle("GET /trips/{tripID}/days/{dayID}/journal/others",
+		m.requireAuth(http.HandlerFunc(m.handleListOthers)))
+
 	// Per-trip storage usage:
 	// GET /trips/{tripID}/usage
 	mux.Handle("GET /trips/{tripID}/usage",

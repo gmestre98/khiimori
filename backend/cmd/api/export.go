@@ -129,7 +129,7 @@ func (d exportDeps) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build → embed photos → render.
-	reader := exportReader{pool: d.pool, budget: d.budget, includeBudget: includeBudget}
+	reader := exportReader{pool: d.pool, userID: p.UserID, budget: d.budget, includeBudget: includeBudget}
 	model, err := export.BuildExportModel(r.Context(), reader, tripID)
 	if err != nil {
 		log.Error("export: build model", "err", err.Error())
@@ -221,7 +221,7 @@ func (d exportDeps) handleExportAll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build → embed photos per trip, in list (chronological) order.
-	reader := exportReader{pool: d.pool, budget: d.budget, includeBudget: includeBudget}
+	reader := exportReader{pool: d.pool, userID: p.UserID, budget: d.budget, includeBudget: includeBudget}
 	trips := make([]export.Model, 0, len(tripIDs))
 	for _, id := range tripIDs {
 		model, err := export.BuildExportModel(r.Context(), reader, id)
@@ -377,6 +377,7 @@ func (f gcsImageFetcher) FetchImage(ctx context.Context, ref string) (string, []
 // handler's responsibility (checked before this runs).
 type exportReader struct {
 	pool          *pgxpool.Pool
+	userID        string // who is exporting: their private journal is included, others' are not
 	budget        *budget.Module
 	includeBudget bool
 }
@@ -471,8 +472,12 @@ func (e exportReader) Journals(ctx context.Context, tripID string) ([]export.Day
 		SELECT je.id::text, je.day_id::text, je.body
 		FROM journal.journal_entries je
 		JOIN trip.days d ON d.id = je.day_id
-		WHERE d.trip_id = $1::uuid`
-	rows, err := e.pool.Query(ctx, q, tripID)
+		WHERE d.trip_id = $1::uuid
+		  AND (je.owner_id IS NULL OR je.owner_id = $2::uuid OR NOT EXISTS (
+		        SELECT 1 FROM journal.private_journals pj
+		        WHERE pj.trip_id = d.trip_id AND pj.user_id = je.owner_id))
+		ORDER BY je.day_id, je.owner_id IS NOT NULL, je.created_at`
+	rows, err := e.pool.Query(ctx, q, tripID, e.userID)
 	if err != nil {
 		return nil, fmt.Errorf("export: journals: %w", err)
 	}
@@ -502,10 +507,26 @@ func (e exportReader) Journals(ctx context.Context, tripID string) ([]export.Day
 		return nil, err
 	}
 
+	// A day can have a shared entry and one per person (a journal each): the
+	// export shows one diary per day, so they are joined, shared one first.
 	out := make([]export.DayJournal, 0, len(entries))
+	at := map[string]int{}
 	for _, en := range entries {
 		en.j.Photos = photosByEntry[en.id]
-		out = append(out, export.DayJournal{DayID: en.dayID, Journal: en.j})
+		i, seen := at[en.dayID]
+		if !seen {
+			at[en.dayID] = len(out)
+			out = append(out, export.DayJournal{DayID: en.dayID, Journal: en.j})
+			continue
+		}
+		j := &out[i].Journal
+		switch {
+		case strings.TrimSpace(j.Text) == "":
+			j.Text = en.j.Text
+		case strings.TrimSpace(en.j.Text) != "":
+			j.Text += "\n\n" + en.j.Text
+		}
+		j.Photos = append(j.Photos, en.j.Photos...)
 	}
 	return out, nil
 }

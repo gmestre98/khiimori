@@ -296,8 +296,8 @@ func assertTripPlanItemsTable(t *testing.T, db *sql.DB) {
 }
 
 // assertJournalEntriesTable checks the journal.journal_entries migration (00016)
-// applied with the shape S2–S3 depend on: the table exists and the day_id UNIQUE
-// constraint enforces one entry per day. (The rating/weather/mood columns from
+// applied with the shape S2–S3 depend on: the table exists and one entry per day
+// per writer is enforced (00049). (The rating/weather/mood columns from
 // 00016 were later dropped by 00036, so they are no longer asserted.)
 func assertJournalEntriesTable(t *testing.T, db *sql.DB) {
 	t.Helper()
@@ -315,24 +315,22 @@ func assertJournalEntriesTable(t *testing.T, db *sql.DB) {
 		t.Fatal("journal.journal_entries table missing after migrate up")
 	}
 
-	// The UNIQUE constraint on day_id is the one-entry-per-day guard (PRD §7.7).
-	var uniqueOnDayID bool
+	// One entry per day per writer (00049): a unique index on day_id plus the
+	// owner (NULL — the shared "Together" entry — folded to a zero uuid), so a
+	// day has at most one shared entry and one per person.
+	var guarded bool
 	if err := db.QueryRow(
 		`SELECT EXISTS (
-			SELECT 1
-			FROM pg_constraint c
-			WHERE c.conrelid = 'journal.journal_entries'::regclass
-			  AND c.contype IN ('u', 'p')
-			  AND c.conkey = ARRAY[(
-				SELECT attnum FROM pg_attribute
-				WHERE attrelid = 'journal.journal_entries'::regclass AND attname = 'day_id'
-			)]
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname = 'journal'
+			  AND indexname = 'journal_entries_day_owner_uq'
+			  AND indexdef ILIKE 'CREATE UNIQUE INDEX%(day_id, COALESCE(owner_id,%'
 		)`,
-	).Scan(&uniqueOnDayID); err != nil {
-		t.Fatalf("query journal_entries day_id unique constraint: %v", err)
+	).Scan(&guarded); err != nil {
+		t.Fatalf("query journal_entries day/owner unique index: %v", err)
 	}
-	if !uniqueOnDayID {
-		t.Error("journal.journal_entries.day_id lacks a unique constraint (one-per-day guard)")
+	if !guarded {
+		t.Error("journal.journal_entries lacks the one-per-day-per-writer unique index")
 	}
 }
 
