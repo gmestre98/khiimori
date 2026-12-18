@@ -19,6 +19,8 @@ type todoResponse struct {
 	Note      string  `json:"note"`
 	DueDate   *string `json:"due_date"`
 	Done      bool    `json:"done"`
+	OwnerID   string  `json:"owner_id"` // who does it; "" = Shared
+	DoneBy    string  `json:"done_by"`  // who ticked it ("" when not done)
 	Position  int     `json:"position"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
@@ -37,6 +39,8 @@ func todoToResponse(t Todo) todoResponse {
 		Note:      t.Note,
 		DueDate:   due,
 		Done:      t.Done,
+		OwnerID:   t.OwnerID,
+		DoneBy:    t.DoneBy,
 		Position:  t.Position,
 		CreatedAt: t.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		UpdatedAt: t.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
@@ -47,6 +51,7 @@ func todoToResponse(t Todo) todoResponse {
 // omitted, null or "" for no deadline.
 type createTodoRequest struct {
 	ID      string  `json:"id"`
+	OwnerID string  `json:"owner_id"` // who does it; "" = Shared
 	Title   string  `json:"title"`
 	Note    string  `json:"note"`
 	DueDate *string `json:"due_date"`
@@ -60,11 +65,12 @@ type updateTodoRequest struct {
 	Note    *string         `json:"note"`
 	DueDate json.RawMessage `json:"due_date"`
 	Done    *bool           `json:"done"`
+	OwnerID *string         `json:"owner_id"` // give it to someone; "" = Shared
 }
 
 // toUpdate converts the request into an UpdateTodo, decoding due_date.
 func (req updateTodoRequest) toUpdate() (UpdateTodo, error) {
-	in := UpdateTodo{Title: req.Title, Note: req.Note, Done: req.Done}
+	in := UpdateTodo{Title: req.Title, Note: req.Note, Done: req.Done, Owner: req.OwnerID}
 	if len(req.DueDate) > 0 {
 		if bytes.Equal(bytes.TrimSpace(req.DueDate), []byte("null")) {
 			in.ClearDueDate = true
@@ -101,9 +107,16 @@ func (m *Module) handleListTodos(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "packing: list todos", err)
 		return
 	}
-	resp := make([]todoResponse, len(todos))
-	for i, t := range todos {
-		resp[i] = todoToResponse(t)
+	hidden, err := m.hiddenFrom(r.Context(), tripID, p.UserID)
+	if err != nil {
+		internalError(w, r, "packing: private lists", err)
+		return
+	}
+	resp := make([]todoResponse, 0, len(todos))
+	for _, t := range todos {
+		if !hidden[t.OwnerID] {
+			resp = append(resp, todoToResponse(t))
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -125,7 +138,11 @@ func (m *Module) handleCreateTodo(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadRequest, "invalid_json", "invalid JSON"))
 		return
 	}
-	in := CreateTodo{ID: req.ID, TripID: tripID, Title: req.Title, Note: req.Note}
+	if err := m.checkOwner(r.Context(), req.OwnerID, tripID); err != nil {
+		ownerError(w, r, err)
+		return
+	}
+	in := CreateTodo{ID: req.ID, TripID: tripID, OwnerID: req.OwnerID, Title: req.Title, Note: req.Note}
 	if req.DueDate != nil {
 		in.DueDate = *req.DueDate
 	}
@@ -170,6 +187,13 @@ func (m *Module) handleUpdateTodo(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadRequest, "validation_error", err.Error()))
 		return
 	}
+	if in.Owner != nil {
+		if err := m.checkOwner(r.Context(), *in.Owner, tripID); err != nil {
+			ownerError(w, r, err)
+			return
+		}
+	}
+	in.Actor = p.UserID
 	in.normalize()
 	if err := in.validate(); err != nil {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadRequest, "validation_error", err.Error()))

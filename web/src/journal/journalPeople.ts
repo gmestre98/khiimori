@@ -18,18 +18,20 @@ import { useCachedResource } from '../lib/useCachedResource'
 
 const SETTINGS_EVENT = 'khiimori:journal-settings'
 
-// saveJournalSettings keeps new settings on the phone and tells every open
-// journal screen to show them.
-export async function saveJournalSettings(tripId: string, settings: JournalSettings) {
-  await writeCache(cacheKeys.journalSettings(tripId), settings).catch(() => {})
+// saveSettings keeps new settings on the phone under key and tells every open
+// screen showing them to refresh.
+export async function saveSettings(key: string, tripId: string, settings: unknown) {
+  await writeCache(key, settings).catch(() => {})
   window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: tripId }))
 }
 
-export function useJournalSettings(tripId: string) {
-  const res = useCachedResource(cacheKeys.journalSettings(tripId), (signal) =>
-    fetchJournalSettings(tripId, signal),
-  )
-  const { refresh } = res
+// saveJournalSettings keeps new journal settings and refreshes the screens.
+export function saveJournalSettings(tripId: string, settings: JournalSettings) {
+  return saveSettings(cacheKeys.journalSettings(tripId), tripId, settings)
+}
+
+// useSettingsRefresh re-reads cached settings when saveSettings says so.
+export function useSettingsRefresh(tripId: string, refresh: () => void) {
   useEffect(() => {
     const onChange = (e: Event) => {
       if ((e as CustomEvent<string>).detail === tripId) refresh()
@@ -37,6 +39,13 @@ export function useJournalSettings(tripId: string) {
     window.addEventListener(SETTINGS_EVENT, onChange)
     return () => window.removeEventListener(SETTINGS_EVENT, onChange)
   }, [tripId, refresh])
+}
+
+export function useJournalSettings(tripId: string) {
+  const res = useCachedResource(cacheKeys.journalSettings(tripId), (signal) =>
+    fetchJournalSettings(tripId, signal),
+  )
+  useSettingsRefresh(tripId, res.refresh)
   return { settings: res.data ?? DEFAULT_JOURNAL_SETTINGS, loaded: res.data !== null }
 }
 
@@ -63,24 +72,13 @@ function firstName(m: TripMember): string {
   return 'Someone'
 }
 
-const TOGETHER: JournalPerson = {
-  id: '',
-  name: 'Together',
-  initial: '∞',
-  color: '#46525c',
-  isMe: false,
-  writes: true,
-  private: false,
-}
-
-// useJournalPeople gives the trip's journal settings and its people. split is
-// true when the journal has more than one voice to tell apart — the trip keeps
-// a journal each, or did at some point.
-export function useJournalPeople(tripId: string) {
+// useTripPeople gives the trip's people for telling apart whose something is:
+// you first, then the others in the order they joined, each with a colour.
+// sharedName names the '' owner ("Together" in the journal, "Shared" in Prep).
+export function useTripPeople(tripId: string, privateUsers: string[], sharedName: string) {
   // Read directly (not useAuth) so screens rendered without sign-in in tests
   // simply have no "you".
   const user = useContext(AuthContext)?.user ?? null
-  const { settings, loaded } = useJournalSettings(tripId)
   const sharing = useCachedResource(`GET /trips/${tripId}/sharing`, (signal) =>
     fetchSharingData(tripId, signal),
   )
@@ -93,13 +91,21 @@ export function useJournalPeople(tripId: string) {
     color: COLORS[i % COLORS.length],
     isMe: m.user_id === me,
     writes: m.role !== 'viewer',
-    private: settings.private_users.includes(m.user_id),
+    private: privateUsers.includes(m.user_id),
   }))
-  // You first, then the others in the order they joined.
   people.sort((a, b) => Number(b.isMe) - Number(a.isMe))
   const byId = new Map(people.map((p) => [p.id, p]))
+  const shared: JournalPerson = {
+    id: '',
+    name: sharedName,
+    initial: '∞',
+    color: '#46525c',
+    isMe: false,
+    writes: true,
+    private: false,
+  }
   function person(id: string): JournalPerson {
-    if (id === '') return TOGETHER
+    if (id === '') return shared
     return (
       byId.get(id) ?? {
         id,
@@ -112,21 +118,31 @@ export function useJournalPeople(tripId: string) {
       }
     )
   }
-  const each = settings.mode === 'each'
-  // Whose entry you edit: your own with a journal each, else the shared one.
-  const myOwner = each ? me : ''
   const myRole = members.find((m) => m.user_id === me)?.role
   return {
-    settings,
-    loaded,
     me,
-    myOwner,
-    each,
-    split: each || settings.has_own_entries,
     people,
     person,
     isOwner: myRole === 'owner',
     canWrite: myRole === 'owner' || myRole === 'editor',
+  }
+}
+
+// useJournalPeople gives the trip's journal settings and its people. split is
+// true when the journal has more than one voice to tell apart — the trip keeps
+// a journal each, or did at some point.
+export function useJournalPeople(tripId: string) {
+  const { settings, loaded } = useJournalSettings(tripId)
+  const tp = useTripPeople(tripId, settings.private_users, 'Together')
+  const each = settings.mode === 'each'
+  return {
+    ...tp,
+    settings,
+    loaded,
+    each,
+    // Whose entry you edit: your own with a journal each, else the shared one.
+    myOwner: each ? tp.me : '',
+    split: each || settings.has_own_entries,
   }
 }
 

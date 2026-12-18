@@ -382,6 +382,11 @@ func (a membershipPackingAuthzAdapter) CanWrite(ctx context.Context, userID, tri
 	return a.inner.Can(ctx, userID, string(trip.ActionWrite), tripID)
 }
 
+// CanManage (packing.Manager): only the trip owner chooses Together or Each person.
+func (a membershipPackingAuthzAdapter) CanManage(ctx context.Context, userID, tripID string) (bool, error) {
+	return a.inner.Can(ctx, userID, string(trip.ActionManage), tripID)
+}
+
 // tripCostReaderAdapter implements budget.TripCostReader by querying trip.stays
 // and trip.plan_items directly. It lives in the composition root (not in the
 // budget module) so the budget module never imports trip — the cross-module
