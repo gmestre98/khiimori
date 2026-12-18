@@ -8,6 +8,7 @@ import { buildDayMetas } from './tripDays'
 import { AskSomeone } from '../people/PeopleViews'
 import { TripTravelogue } from './TripTravelogue'
 import { hasContent, useTravelogue } from './travelogue'
+import { useJournalPeople } from '../journal/journalPeople'
 import { useTripShell } from './useTripShell'
 
 // TripJournalPage is the trip's Journal tab (/trips/:id/journal): the
@@ -48,7 +49,8 @@ function useSavedPhotos(summaries: DaySummary[] | null, enabled: boolean) {
 export function TripJournalPage() {
   const { trip } = useTripShell()
   const [view, setView] = useState<'days' | 'photos'>('days')
-  const { summaries, error } = useTravelogue(trip)
+  const jp = useJournalPeople(trip.id)
+  const { summaries, error } = useTravelogue(trip, jp.split)
   const savedPhotos = useSavedPhotos(summaries, trip.is_current)
 
   const today = localToday()
@@ -160,7 +162,7 @@ export function TripJournalPage() {
           Loading travelogue…
         </p>
       ) : (
-        <TripTravelogue trip={trip} view={view} summaries={summaries} />
+        <TripTravelogue trip={trip} view={view} summaries={summaries} jp={jp} />
       )}
     </section>
   )

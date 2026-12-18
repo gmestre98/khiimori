@@ -1156,6 +1156,9 @@ export interface JournalEntry {
   id: string
   day_id: string
   author_id: string
+  // Whose entry this is: '' for the trip's shared (Together) entry, else the
+  // person keeping it as their own (a journal each). Absent in older caches.
+  owner_id?: string
   body: string // plain text; stored server-side as {"text":"..."} JSONB
   created_at: string
   updated_at: string
@@ -1180,6 +1183,7 @@ type RawJournalEntry = {
   id: string
   day_id: string
   author_id: string
+  owner_id?: string
   body: { text?: string } | string
   created_at: string
   updated_at: string
@@ -1193,6 +1197,7 @@ function parseJournalEntry(raw: RawJournalEntry): JournalEntry {
     id: raw.id,
     day_id: raw.day_id,
     author_id: raw.author_id,
+    owner_id: raw.owner_id ?? '',
     body: typeof raw.body === 'string' ? raw.body : (raw.body?.text ?? ''),
     created_at: raw.created_at,
     updated_at: raw.updated_at,
@@ -1232,6 +1237,106 @@ export async function upsertJournalEntry(
   if (res.status === 401) throw new UnauthorizedError()
   if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
   return parseJournalEntry((await res.json()) as RawJournalEntry)
+}
+
+// --- Journal: Together or Each person ----------------------------------------
+//
+// A trip keeps its journal Together (one shared entry per day) or Each person
+// (everyone writes their own days and collects their own People notes). The
+// journal endpoints above always read and write the entry you edit; the others
+// of a day are read with listOtherEntries. Anyone can keep their own private.
+
+export type JournalMode = 'together' | 'each'
+
+export interface JournalSettings {
+  mode: JournalMode
+  // Whether your own journal is private (only you see it).
+  private: boolean
+  // Everyone keeping their journal private on the trip.
+  private_users: string[]
+  // A day has someone's own entry (also after switching back to Together), so
+  // there are other people's days to read.
+  has_own_entries: boolean
+}
+
+export const DEFAULT_JOURNAL_SETTINGS: JournalSettings = {
+  mode: 'together',
+  private: false,
+  private_users: [],
+  has_own_entries: false,
+}
+
+// fetchJournalSettings loads how the trip keeps its journal.
+export async function fetchJournalSettings(
+  tripId: string,
+  signal?: AbortSignal,
+): Promise<JournalSettings> {
+  const res = await apiFetch(`/trips/${tripId}/journal/settings`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return { ...DEFAULT_JOURNAL_SETTINGS, ...((await res.json()) as Partial<JournalSettings>) }
+}
+
+async function putJournalSetting(
+  tripId: string,
+  path: string,
+  body: object,
+): Promise<JournalSettings> {
+  const res = await apiFetch(`/trips/${tripId}/journal/${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return { ...DEFAULT_JOURNAL_SETTINGS, ...((await res.json()) as Partial<JournalSettings>) }
+}
+
+// setJournalMode switches the trip between Together and Each person (owner only).
+export function setJournalMode(tripId: string, mode: JournalMode): Promise<JournalSettings> {
+  return putJournalSetting(tripId, 'settings', { mode })
+}
+
+// setJournalPrivate makes your own journal private, or readable by the trip again.
+export function setJournalPrivate(tripId: string, isPrivate: boolean): Promise<JournalSettings> {
+  return putJournalSetting(tripId, 'privacy', { private: isPrivate })
+}
+
+// JournalVoice is one other entry of a day to read: the shared entry (owner_id
+// '') or someone's own, with its photos.
+export interface JournalVoice {
+  id: string
+  owner_id: string
+  author_id: string
+  body: string
+  updated_at: string
+  photos: Photo[]
+}
+
+// listOtherEntries returns the day's entries other than the one you edit that
+// you may read (GET …/journal/others).
+export async function listOtherEntries(
+  tripId: string,
+  dayId: string,
+  signal?: AbortSignal,
+): Promise<JournalVoice[]> {
+  const res = await apiFetch(`/trips/${tripId}/days/${dayId}/journal/others`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  const raw = (await res.json()) as {
+    voices: (RawJournalEntry & { photos?: Photo[] })[]
+  }
+  return (raw.voices ?? []).map((v) => {
+    const e = parseJournalEntry(v)
+    return {
+      id: e.id,
+      owner_id: e.owner_id ?? '',
+      author_id: e.author_id,
+      body: e.body,
+      updated_at: e.updated_at,
+      photos: v.photos ?? [],
+    }
+  })
 }
 
 // --- Photos (M06.4 S2) ---------------------------------------------------------
@@ -1325,6 +1430,9 @@ export interface PeopleNote {
   author_from: string
   // Signed link to the PNG drawing; empty when there isn't one.
   drawing_url: string
+  // The traveller on whose phone it was written — whose journal it's in when
+  // the trip keeps a journal each. Absent in older caches.
+  collected_by?: string
   created_at: string
 }
 

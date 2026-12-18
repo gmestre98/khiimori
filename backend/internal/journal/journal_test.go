@@ -22,7 +22,9 @@ var _ journalStore = (*fakeStore)(nil)
 // --- fakes ---
 
 type fakeStore struct {
-	entries       map[string]JournalEntry // keyed by dayID
+	entries       map[string]JournalEntry // keyed by dayID + "|" + ownerID
+	modes         map[string]string       // tripID → mode
+	private       map[string][]string     // tripID → private user ids
 	photos        []Photo
 	usageByTripID map[string]int64
 	dayTrip       map[string]string // dayID → tripID, for DayInTrip
@@ -30,11 +32,15 @@ type fakeStore struct {
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{entries: map[string]JournalEntry{}, usageByTripID: map[string]int64{}, dayTrip: map[string]string{}}
+	return &fakeStore{
+		entries: map[string]JournalEntry{}, usageByTripID: map[string]int64{}, dayTrip: map[string]string{},
+		modes: map[string]string{}, private: map[string][]string{},
+	}
 }
 
 func (s *fakeStore) UpsertEntry(_ context.Context, e UpsertEntry) (JournalEntry, error) {
-	existing, ok := s.entries[e.DayID]
+	key := e.DayID + "|" + e.OwnerID
+	existing, ok := s.entries[key]
 	now := time.Now()
 	var entry JournalEntry
 	if ok {
@@ -42,20 +48,21 @@ func (s *fakeStore) UpsertEntry(_ context.Context, e UpsertEntry) (JournalEntry,
 		entry.UpdatedAt = now
 	} else {
 		entry = JournalEntry{
-			ID:        "test-id-" + e.DayID,
+			ID:        "test-id-" + e.DayID + e.OwnerID,
 			DayID:     e.DayID,
+			OwnerID:   e.OwnerID,
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
 	}
 	entry.AuthorID = e.AuthorID
 	entry.Body = e.Body
-	s.entries[e.DayID] = entry
+	s.entries[key] = entry
 	return entry, nil
 }
 
-func (s *fakeStore) GetEntry(_ context.Context, dayID string) (JournalEntry, error) {
-	e, ok := s.entries[dayID]
+func (s *fakeStore) GetEntry(_ context.Context, dayID, ownerID string) (JournalEntry, error) {
+	e, ok := s.entries[dayID+"|"+ownerID]
 	if !ok {
 		return JournalEntry{}, ErrEntryNotFound
 	}
@@ -115,7 +122,7 @@ func (s *fakeStore) PhotosMissingPreview(_ context.Context, limit int) ([]Photo,
 	return out, nil
 }
 
-func (s *fakeStore) DeletePhotoForTrip(_ context.Context, photoID, _ string) (Photo, error) {
+func (s *fakeStore) DeletePhotoForTrip(_ context.Context, photoID, _, _ string) (Photo, error) {
 	for i, p := range s.photos {
 		if p.ID == photoID {
 			s.photos = append(s.photos[:i], s.photos[i+1:]...)

@@ -5,8 +5,10 @@ import {
   datesInRange,
   fetchDay,
   fetchJournalEntry,
+  listOtherEntries,
   listPhotos,
   type Day,
+  type JournalVoice,
   type Photo,
   type Trip,
 } from '../lib/api'
@@ -22,8 +24,12 @@ export interface DaySummary {
   dayId: string
   day: Day
   hasEntry: boolean
+  // Your entry: the one you edit (the shared one, or your own with a journal each).
   body: string
   photos: Photo[]
+  // The day's other entries you can read, when the journal has more than one
+  // voice (a journal each, now or before): the shared one and each person's.
+  others: JournalVoice[]
 }
 
 // loadDaySummary resolves one day and, if it has a journal entry, its fields and
@@ -34,6 +40,7 @@ async function loadDaySummary(
   date: string,
   index: number,
   signal: AbortSignal,
+  withOthers: boolean,
 ): Promise<DaySummary> {
   const day = await orOnPhone(fetchDay(tripId, date, signal), cacheKeys.day(tripId, date))
   const base: DaySummary = {
@@ -44,6 +51,7 @@ async function loadDaySummary(
     hasEntry: false,
     body: '',
     photos: [],
+    others: withOthers ? await loadOthers(tripId, day.id, signal) : [],
   }
   try {
     const entry = await orOnPhone(
@@ -76,6 +84,25 @@ async function loadDaySummary(
   }
 }
 
+// loadOthers fetches the day's other entries, kept on the phone for offline
+// reading; with neither, none.
+async function loadOthers(
+  tripId: string,
+  dayId: string,
+  signal: AbortSignal,
+): Promise<JournalVoice[]> {
+  const key = cacheKeys.journalOthers(tripId, dayId)
+  try {
+    const fresh = await orOnPhone(listOtherEntries(tripId, dayId, signal), key)
+    void writeCache(key, fresh)
+    return fresh
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    if (err instanceof UnauthorizedError) throw err
+    return []
+  }
+}
+
 // orOnPhone returns the server's answer, or — when it can't be reached (no
 // connection) — the copy kept on the phone under key. Aborts, sign-outs and
 // "no entry" (404) pass through unchanged, as does a failure with nothing kept.
@@ -94,7 +121,11 @@ async function orOnPhone<T>(request: Promise<T>, key: string): Promise<T> {
 // hasContent is true when a day has anything worth showing in the travelogue —
 // text or photos.
 export function hasContent(s: DaySummary): boolean {
-  return s.body.trim() !== '' || s.photos.length > 0
+  return (
+    s.body.trim() !== '' ||
+    s.photos.length > 0 ||
+    s.others.some((v) => v.body.trim() !== '' || v.photos.length > 0)
+  )
 }
 
 // savedSummary builds a day's summary from the copies kept on the phone only
@@ -103,12 +134,18 @@ async function savedSummary(
   tripId: string,
   date: string,
   index: number,
+  withOthers: boolean,
 ): Promise<DaySummary | null> {
   const day = await readCache<Day>(cacheKeys.day(tripId, date)).catch(() => undefined)
   if (!day) return null
-  const [entry, photos] = await Promise.all([
+  const [entry, photos, others] = await Promise.all([
     readCache<{ body?: string }>(cacheKeys.journal(tripId, day.data.id)).catch(() => undefined),
     readCache<Photo[]>(cacheKeys.photos(tripId, day.data.id)).catch(() => undefined),
+    withOthers
+      ? readCache<JournalVoice[]>(cacheKeys.journalOthers(tripId, day.data.id)).catch(
+          () => undefined,
+        )
+      : undefined,
   ])
   return {
     date,
@@ -118,6 +155,7 @@ async function savedSummary(
     hasEntry: !!entry,
     body: entry?.data.body ?? '',
     photos: entry ? (photos?.data ?? []) : [],
+    others: others?.data ?? [],
   }
 }
 
@@ -129,7 +167,7 @@ const REFRESH_CONCURRENCY = 3
 // in order, each replacing its saved copy as it arrives — instead of every
 // day's requests going out together and nothing showing until all are back.
 // Days the phone doesn't have yet are waited for before the list first shows.
-export function useTravelogue(trip: Trip) {
+export function useTravelogue(trip: Trip, withOthers = false) {
   const [summaries, setSummaries] = useState<DaySummary[] | null>(null)
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -158,7 +196,7 @@ export function useTravelogue(trip: Trip) {
     }
 
     void (async () => {
-      const saved = await Promise.all(dates.map((d, i) => savedSummary(trip.id, d, i)))
+      const saved = await Promise.all(dates.map((d, i) => savedSummary(trip.id, d, i, withOthers)))
       saved.forEach((s, i) => {
         if (!slots[i]) slots[i] = s
       })
@@ -170,7 +208,7 @@ export function useTravelogue(trip: Trip) {
         while (next < dates.length && !signal.aborted) {
           const i = next++
           try {
-            slots[i] = await loadDaySummary(trip.id, dates[i], i, signal)
+            slots[i] = await loadDaySummary(trip.id, dates[i], i, signal, withOthers)
             publish()
           } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') return
@@ -189,6 +227,6 @@ export function useTravelogue(trip: Trip) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [trip.id, trip.start_date, trip.end_date])
+  }, [trip.id, trip.start_date, trip.end_date, withOthers])
   return { summaries, error }
 }

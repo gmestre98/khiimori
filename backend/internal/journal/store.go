@@ -13,7 +13,21 @@ import (
 // The concrete pgxJournalStore implements it; unit tests supply a fake.
 type journalStore interface {
 	UpsertEntry(ctx context.Context, e UpsertEntry) (JournalEntry, error)
-	GetEntry(ctx context.Context, dayID string) (JournalEntry, error)
+	// GetEntry returns the day's entry kept by ownerID ("" = the shared entry).
+	GetEntry(ctx context.Context, dayID, ownerID string) (JournalEntry, error)
+	// ListDayEntries returns every entry of the day, shared one first.
+	ListDayEntries(ctx context.Context, dayID string) ([]JournalEntry, error)
+	// TripMode returns how the trip keeps its journal: ModeTogether (default)
+	// or ModeEach.
+	TripMode(ctx context.Context, tripID string) (string, error)
+	// SetTripMode stores the trip's journal mode.
+	SetTripMode(ctx context.Context, tripID, mode string) error
+	// PrivateUsers returns who keeps their journal to themselves on the trip.
+	PrivateUsers(ctx context.Context, tripID string) ([]string, error)
+	// SetPrivate marks userID's journal on the trip private or readable.
+	SetPrivate(ctx context.Context, tripID, userID string, private bool) error
+	// HasOwnEntries reports whether any day of the trip has a personal entry.
+	HasOwnEntries(ctx context.Context, tripID string) (bool, error)
 	InsertPhoto(ctx context.Context, p Photo) (Photo, error)
 	ListPhotos(ctx context.Context, journalEntryID string) ([]Photo, error)
 	// TripUsageBytes returns the sum of size_bytes for all original photos in
@@ -29,7 +43,8 @@ type journalStore interface {
 	// DeletePhotoForTrip atomically fetches and deletes the photo row, verifying
 	// it belongs to tripID. Returns ErrPhotoNotFound if the photo does not exist
 	// or does not belong to the trip.
-	DeletePhotoForTrip(ctx context.Context, photoID, tripID string) (Photo, error)
+	// Photos on someone else's own entry are not userID's to delete.
+	DeletePhotoForTrip(ctx context.Context, photoID, tripID, userID string) (Photo, error)
 
 	// DayInTrip reports whether dayID is a day of tripID.
 	DayInTrip(ctx context.Context, dayID, tripID string) (bool, error)
@@ -51,46 +66,46 @@ type pgxJournalStore struct {
 	pool *pgxpool.Pool
 }
 
-// UpsertEntry inserts or updates the day's single journal entry (idempotent).
-// author_id is set on insert and updated on subsequent saves so the last writer
-// is always recorded (supports shared-trip companions journaling).
+// entryColumns is what every entry query returns, in scanEntry's order.
+const entryColumns = `id::text, day_id::text, author_id::text, COALESCE(owner_id::text, ''),
+	body, created_at, updated_at`
+
+func scanEntry(row rowScanner) (JournalEntry, error) {
+	var out JournalEntry
+	err := row.Scan(&out.ID, &out.DayID, &out.AuthorID, &out.OwnerID, &out.Body,
+		&out.CreatedAt, &out.UpdatedAt)
+	return out, err
+}
+
+// UpsertEntry inserts or updates the day's entry for its owner (idempotent):
+// the shared entry when OwnerID is "", else that person's own. author_id is
+// set on every save so the last writer is always recorded.
 func (s *pgxJournalStore) UpsertEntry(ctx context.Context, e UpsertEntry) (JournalEntry, error) {
-	const q = `
-		INSERT INTO journal.journal_entries (day_id, author_id, body)
-		VALUES ($1::uuid, $2::uuid, $3)
-		ON CONFLICT (day_id) DO UPDATE
+	q := `
+		INSERT INTO journal.journal_entries (day_id, author_id, owner_id, body)
+		VALUES ($1::uuid, $2::uuid, NULLIF($3, '')::uuid, $4)
+		ON CONFLICT (day_id, (COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid)))
+		DO UPDATE
 		SET author_id  = EXCLUDED.author_id,
 		    body       = EXCLUDED.body,
 		    updated_at = now()
-		RETURNING id::text, day_id::text, author_id::text, body,
-		          created_at, updated_at`
+		RETURNING ` + entryColumns
 
-	var out JournalEntry
-	err := s.pool.QueryRow(ctx, q,
-		e.DayID, e.AuthorID, e.Body,
-	).Scan(
-		&out.ID, &out.DayID, &out.AuthorID, &out.Body,
-		&out.CreatedAt, &out.UpdatedAt,
-	)
+	out, err := scanEntry(s.pool.QueryRow(ctx, q, e.DayID, e.AuthorID, e.OwnerID, e.Body))
 	if err != nil {
 		return JournalEntry{}, fmt.Errorf("journal: upsert entry: %w", err)
 	}
 	return out, nil
 }
 
-// GetEntry returns the journal entry for dayID, or ErrEntryNotFound.
-func (s *pgxJournalStore) GetEntry(ctx context.Context, dayID string) (JournalEntry, error) {
-	const q = `
-		SELECT id::text, day_id::text, author_id::text, body,
-		       created_at, updated_at
+// GetEntry returns the day's entry kept by ownerID ("" = shared), or
+// ErrEntryNotFound.
+func (s *pgxJournalStore) GetEntry(ctx context.Context, dayID, ownerID string) (JournalEntry, error) {
+	q := `SELECT ` + entryColumns + `
 		FROM journal.journal_entries
-		WHERE day_id = $1::uuid`
+		WHERE day_id = $1::uuid AND owner_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid`
 
-	var out JournalEntry
-	err := s.pool.QueryRow(ctx, q, dayID).Scan(
-		&out.ID, &out.DayID, &out.AuthorID, &out.Body,
-		&out.CreatedAt, &out.UpdatedAt,
-	)
+	out, err := scanEntry(s.pool.QueryRow(ctx, q, dayID, ownerID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return JournalEntry{}, ErrEntryNotFound
 	}
@@ -98,6 +113,108 @@ func (s *pgxJournalStore) GetEntry(ctx context.Context, dayID string) (JournalEn
 		return JournalEntry{}, fmt.Errorf("journal: get entry: %w", err)
 	}
 	return out, nil
+}
+
+// ListDayEntries returns every entry of the day: the shared one first, then
+// each person's, oldest first.
+func (s *pgxJournalStore) ListDayEntries(ctx context.Context, dayID string) ([]JournalEntry, error) {
+	q := `SELECT ` + entryColumns + `
+		FROM journal.journal_entries
+		WHERE day_id = $1::uuid
+		ORDER BY owner_id IS NOT NULL, created_at`
+	rows, err := s.pool.Query(ctx, q, dayID)
+	if err != nil {
+		return nil, fmt.Errorf("journal: list day entries: %w", err)
+	}
+	defer rows.Close()
+	var out []JournalEntry
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, fmt.Errorf("journal: scan day entry: %w", err)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// TripMode returns the trip's journal mode; a trip with no setting is
+// ModeTogether.
+func (s *pgxJournalStore) TripMode(ctx context.Context, tripID string) (string, error) {
+	var mode string
+	err := s.pool.QueryRow(ctx,
+		`SELECT mode FROM journal.trip_settings WHERE trip_id = $1::uuid`, tripID).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ModeTogether, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("journal: trip mode: %w", err)
+	}
+	return mode, nil
+}
+
+// SetTripMode stores the trip's journal mode.
+func (s *pgxJournalStore) SetTripMode(ctx context.Context, tripID, mode string) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO journal.trip_settings (trip_id, mode) VALUES ($1::uuid, $2)
+		ON CONFLICT (trip_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()`,
+		tripID, mode)
+	if err != nil {
+		return fmt.Errorf("journal: set trip mode: %w", err)
+	}
+	return nil
+}
+
+// PrivateUsers returns the users keeping their journal private on the trip.
+func (s *pgxJournalStore) PrivateUsers(ctx context.Context, tripID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id::text FROM journal.private_journals WHERE trip_id = $1::uuid ORDER BY user_id`, tripID)
+	if err != nil {
+		return nil, fmt.Errorf("journal: private users: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("journal: scan private user: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// SetPrivate marks userID's journal on the trip private (or readable again).
+func (s *pgxJournalStore) SetPrivate(ctx context.Context, tripID, userID string, private bool) error {
+	var err error
+	if private {
+		_, err = s.pool.Exec(ctx, `
+			INSERT INTO journal.private_journals (trip_id, user_id) VALUES ($1::uuid, $2::uuid)
+			ON CONFLICT DO NOTHING`, tripID, userID)
+	} else {
+		_, err = s.pool.Exec(ctx,
+			`DELETE FROM journal.private_journals WHERE trip_id = $1::uuid AND user_id = $2::uuid`,
+			tripID, userID)
+	}
+	if err != nil {
+		return fmt.Errorf("journal: set private: %w", err)
+	}
+	return nil
+}
+
+// HasOwnEntries reports whether any day of the trip has a personal entry.
+func (s *pgxJournalStore) HasOwnEntries(ctx context.Context, tripID string) (bool, error) {
+	var has bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM journal.journal_entries je
+			JOIN trip.days d ON d.id = je.day_id
+			WHERE d.trip_id = $1::uuid AND je.owner_id IS NOT NULL
+		)`, tripID).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("journal: has own entries: %w", err)
+	}
+	return has, nil
 }
 
 // InsertPhoto writes a Photo row. The caller must have already stored the object
@@ -223,7 +340,7 @@ func (s *pgxJournalStore) ListPhotos(ctx context.Context, journalEntryID string)
 // DeletePhotoForTrip atomically verifies the photo belongs to tripID and deletes
 // the row. Returns the deleted Photo (with storage URLs for object cleanup) or
 // ErrPhotoNotFound if the photo does not exist or is in a different trip.
-func (s *pgxJournalStore) DeletePhotoForTrip(ctx context.Context, photoID, tripID string) (Photo, error) {
+func (s *pgxJournalStore) DeletePhotoForTrip(ctx context.Context, photoID, tripID, userID string) (Photo, error) {
 	// CTE deletes the row only if it belongs to the trip (via journal_entries → trip.days).
 	const q = `
 		WITH target AS (
@@ -232,6 +349,7 @@ func (s *pgxJournalStore) DeletePhotoForTrip(ctx context.Context, photoID, tripI
 			JOIN journal.journal_entries je ON je.id = p.journal_entry_id
 			JOIN trip.days d ON d.id = je.day_id
 			WHERE p.id = $1::uuid AND d.trip_id = $2::uuid
+			  AND (je.owner_id IS NULL OR je.owner_id = $3::uuid)
 		)
 		DELETE FROM journal.photos
 		WHERE id IN (SELECT id FROM target)
@@ -240,7 +358,7 @@ func (s *pgxJournalStore) DeletePhotoForTrip(ctx context.Context, photoID, tripI
 		          COALESCE(thumbnail_url, ''), created_at`
 
 	var out Photo
-	err := s.pool.QueryRow(ctx, q, photoID, tripID).Scan(
+	err := s.pool.QueryRow(ctx, q, photoID, tripID, userID).Scan(
 		&out.ID, &out.JournalEntryID, &out.StorageURL, &out.Caption,
 		&out.SizeBytes, &out.IsThumbnail, &out.ThumbnailURL, &out.CreatedAt,
 	)

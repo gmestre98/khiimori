@@ -29,6 +29,8 @@ import {
   fetchBudgetRollup,
   fetchDay,
   fetchJournalEntry,
+  fetchJournalSettings,
+  listOtherEntries,
   fetchPackages,
   fetchPackingItems,
   fetchTodos,
@@ -117,6 +119,7 @@ async function prewarmDay(
   date: string,
   signal?: AbortSignal,
   photos?: PhotoDay[],
+  withOthers = false,
 ): Promise<LatLng[]> {
   try {
     const day = await fetchDay(trip.id, date, signal)
@@ -140,6 +143,19 @@ async function prewarmDay(
         if (list.length) photos.push({ tripId: trip.id, dayId: day.id, photos: list })
       } catch {
         // photo list unavailable — those images stay uncached
+      }
+    }
+    // Other people's days (a journal each), for reading offline — with their
+    // photos, for the current trip.
+    if (withOthers) {
+      try {
+        const others = await listOtherEntries(trip.id, day.id, signal)
+        keep(trip.id, cacheKeys.journalOthers(trip.id, day.id), others)
+        const theirs = others.flatMap((v) => v.photos)
+        if (photos && theirs.length)
+          photos.push({ tripId: trip.id, dayId: day.id, photos: theirs, others: true })
+      } catch {
+        // unreachable — read online only
       }
     }
     // Pre-geocode the day's stops so the maps have their pins offline.
@@ -171,10 +187,20 @@ async function prewarmTrip(
     keepFetch(id, cacheKeys.todos(id), fetchTodos(id, signal)),
     keepFetch(id, cacheKeys.packages(id), fetchPackages(id, signal)),
   ])
+  // How the trip keeps its journal: with more than one voice, the others' days
+  // are kept too.
+  let withOthers = false
+  try {
+    const settings = await fetchJournalSettings(id, signal)
+    keep(id, cacheKeys.journalSettings(id), settings)
+    withOthers = settings.mode === 'each' || settings.has_own_entries
+  } catch {
+    // unknown — your own entries only
+  }
   const dates = datesInRange(trip.start_date, trip.end_date)
   const points: LatLng[] = []
   await runPool(dates, async (date) => {
-    points.push(...(await prewarmDay(trip, date, signal, photos)))
+    points.push(...(await prewarmDay(trip, date, signal, photos, withOthers)))
   })
   return points
 }
@@ -247,6 +273,8 @@ interface PhotoDay {
   tripId: string
   dayId: string
   photos: Photo[]
+  // Other people's photos of the day (a journal each), refreshed from their list.
+  others?: boolean
 }
 
 // warmTripPhotos stores the current trip's photos: every thumbnail first (small,
@@ -275,7 +303,9 @@ async function warmTripPhotos(days: PhotoDay[], signal?: AbortSignal): Promise<v
     if (signal?.aborted) return
     let photos = d.photos
     try {
-      photos = await listPhotos(d.tripId, d.dayId, signal)
+      photos = d.others
+        ? (await listOtherEntries(d.tripId, d.dayId, signal)).flatMap((v) => v.photos)
+        : await listPhotos(d.tripId, d.dayId, signal)
     } catch {
       // keep the earlier list — its links may still be valid
     }
