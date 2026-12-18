@@ -385,6 +385,11 @@ function journalSettingsBody() {
     has_own_entries: mockJournal.has_own_entries,
   }
 }
+const mockPrep = {
+  mode: (localStorage.getItem('mock-prep-mode') ?? 'together') as 'together' | 'each',
+  private: false,
+  private_users: [] as string[],
+}
 const MARIA_DAYS = [
   'My feet will remember this day. Stopped for matcha twice and regret nothing.',
   'Took the slow way round and found a tiny shrine with a cat asleep on the steps.',
@@ -434,6 +439,8 @@ type MockPackingItem = {
   quantity: number
   note: string
   packed: boolean
+  owner_id?: string
+  packed_by?: string
   position: number
   created_at: string
   updated_at: string
@@ -457,12 +464,19 @@ function mkItem(partial: Partial<MockPackingItem>): MockPackingItem {
   }
 }
 const packingItems: MockPackingItem[] = [
-  mkItem({ category: 'Safety gear', label: 'Steel-toe boots', packed: true }),
+  mkItem({
+    category: 'Safety gear',
+    label: 'Steel-toe boots',
+    packed: true,
+    owner_id: 'mock-user',
+  }),
   mkItem({ category: 'Safety gear', label: 'Ear protection', note: 'the iron ore train is loud' }),
   mkItem({ category: 'Safety gear', label: 'Dust mask (FFP2)', quantity: 3 }),
-  mkItem({ category: 'Clothing', label: 'Warm jacket' }),
-  mkItem({ category: 'Clothing', label: 'Wool socks', quantity: 4 }),
-  mkItem({ label: 'Passport' }),
+  mkItem({ category: 'Clothing', label: 'Warm jacket', owner_id: 'mock-user' }),
+  mkItem({ category: 'Clothing', label: 'Wool socks', quantity: 4, owner_id: 'maria' }),
+  mkItem({ category: 'Clothing', label: 'Scarf', owner_id: 'maria', packed: true }),
+  mkItem({ label: 'Passport', owner_id: 'mock-user' }),
+  mkItem({ label: 'First-aid kit', packed: true, packed_by: 'maria' }),
 ]
 type MockTemplate = {
   id: string
@@ -492,6 +506,8 @@ type MockTodo = {
   note: string
   due_date: string | null
   done: boolean
+  owner_id?: string
+  done_by?: string
   position: number
   created_at: string
   updated_at: string
@@ -519,14 +535,20 @@ function mkTodo(partial: Partial<MockTodo>): MockTodo {
   }
 }
 const todos: MockTodo[] = [
-  mkTodo({ title: 'Book the tea ceremony', due_date: mockDate(-10), done: true }),
+  mkTodo({
+    title: 'Book the tea ceremony',
+    due_date: mockDate(-10),
+    done: true,
+    owner_id: 'mock-user',
+  }),
+  mkTodo({ title: 'Visa photos', due_date: mockDate(-8), done: true, owner_id: 'maria' }),
   mkTodo({
     title: 'Reserve the ryokan dinner',
     note: 'Ask for the kaiseki menu',
     due_date: mockDate(-1),
   }),
-  mkTodo({ title: 'Buy the JR Pass', due_date: mockDate(6) }),
-  mkTodo({ title: 'Print hotel confirmations' }),
+  mkTodo({ title: 'Buy the JR Pass', due_date: mockDate(6), owner_id: 'mock-user' }),
+  mkTodo({ title: 'Print hotel confirmations', owner_id: 'maria' }),
 ]
 // sortTodos mirrors the server: soonest deadline first, undated last.
 function sortTodos(list: MockTodo[]): MockTodo[] {
@@ -555,7 +577,12 @@ function resolveTodos(path: string, method: string, body: unknown): Response | n
     if (method === 'GET') return json(sortTodos(todos))
     if (method === 'POST') {
       const b = (body ?? {}) as Partial<MockTodo>
-      const t = mkTodo({ title: b.title ?? '', note: b.note ?? '', due_date: b.due_date || null })
+      const t = mkTodo({
+        title: b.title ?? '',
+        note: b.note ?? '',
+        due_date: b.due_date || null,
+        owner_id: b.owner_id ?? '',
+      })
       todos.push(t)
       return json(t, 201)
     }
@@ -610,6 +637,7 @@ function resolvePacking(path: string, method: string, body: unknown): Response |
         label: b.label ?? '',
         quantity: b.quantity && b.quantity > 0 ? b.quantity : 1,
         note: b.note ?? '',
+        owner_id: b.owner_id ?? '',
       })
       packingItems.push(it)
       return json(it, 201)
@@ -818,6 +846,19 @@ function resolve(path: string, method: string, search: string, body: unknown): R
     mockJournal.private = !!(body as { private?: boolean })?.private
     mockJournal.private_users = mockJournal.private ? ['mock-user'] : []
     return json(journalSettingsBody())
+  }
+  // Prep: Together or Each person
+  if (/^\/trips\/[^/]+\/prep\/settings$/.test(path)) {
+    if (method === 'PUT') {
+      mockPrep.mode = (body as { mode?: string })?.mode === 'each' ? 'each' : 'together'
+      localStorage.setItem('mock-prep-mode', mockPrep.mode)
+    }
+    return json(mockPrep)
+  }
+  if (/^\/trips\/[^/]+\/prep\/privacy$/.test(path) && method === 'PUT') {
+    mockPrep.private = !!(body as { private?: boolean })?.private
+    mockPrep.private_users = mockPrep.private ? ['mock-user'] : []
+    return json(mockPrep)
   }
   const others = path.match(/^\/trips\/[^/]+\/days\/([^/]+)\/journal\/others$/)
   if (others) return json(othersFor(others[1]))

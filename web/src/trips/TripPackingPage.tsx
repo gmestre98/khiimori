@@ -21,6 +21,9 @@ import { readCache, writeCache } from '../lib/resourceCache'
 import { isNetworkFailure, writeOrQueue } from '../lib/offlineWrite'
 import { hasPending, type MutationKind } from '../lib/mutationQueue'
 import { SYNCED_EVENT } from '../lib/replayQueue'
+import type { PrepPeople } from '../prep/prepPeople'
+import { ForPicker } from '../prep/ForPicker'
+import { JournalMark } from '../journal/JournalMark'
 
 const PACKING_KINDS: MutationKind[] = [
   'createPackingItem',
@@ -50,7 +53,19 @@ function groupByCategory(items: PackingItem[]): { category: string; items: Packi
 
 // embedded: rendered inside the Prep page, which owns the page title — the
 // packing list then shows its own heading as a quiet row with Templates.
-export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function TripPackingPage({
+  embedded = false,
+  pp,
+  who = null,
+  onPickWho,
+}: {
+  embedded?: boolean
+  // With a bag each: the people, whose bag is shown (null = everyone's at a
+  // glance, '' = Shared), and how to open one.
+  pp?: PrepPeople
+  who?: string | null
+  onPickWho?: (who: string) => void
+} = {}) {
   const { tripId } = useParams<{ tripId: string }>()
 
   // Local working copy so toggles/edits reflect instantly (optimistic). Seeded
@@ -127,9 +142,18 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
     [list],
   )
 
-  const packedCount = list.filter((it) => it.packed).length
-  const total = list.length
-  const groups = useMemo(() => groupByCategory(list), [list])
+  // With a bag each, the list shown is one bag (plus Shared under your own or
+  // someone's); everyone's view shows each bag at a glance instead.
+  const ownerOf = (it: PackingItem) => it.owner_id ?? ''
+  const bag = useMemo(
+    () => (pp && who !== null ? list.filter((it) => ownerOf(it) === who) : list),
+    [list, pp, who],
+  )
+  const sharedBox = pp && who !== null && who !== '' ? list.filter((it) => ownerOf(it) === '') : []
+  const packedCount = bag.filter((it) => it.packed).length
+  const total = bag.length
+  const groups = useMemo(() => groupByCategory(bag), [bag])
+  const overview = !!pp && who === null && list.length > 0
 
   const handleError = useCallback(
     (err: unknown, fallback: string) => {
@@ -163,6 +187,7 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
       quantity: input.quantity && input.quantity > 0 ? input.quantity : 1,
       note: input.note?.trim() ?? '',
       packed: false,
+      owner_id: input.owner_id ?? '',
       position: Math.max(0, ...(items ?? []).map((it) => it.position)) + 1,
       created_at: now,
       updated_at: now,
@@ -183,7 +208,11 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
     // Optimistic flip.
     setItems((prev) => {
       const base = prev ?? []
-      const next = base.map((it) => (it.id === item.id ? { ...it, packed: !it.packed } : it))
+      const next = base.map((it) =>
+        it.id === item.id
+          ? { ...it, packed: !it.packed, packed_by: it.packed ? '' : (pp?.me ?? '') }
+          : it,
+      )
       persist(next)
       return next
     })
@@ -205,6 +234,7 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
       category: patch.category ?? '',
       quantity: patch.quantity ?? 1,
       note: patch.note ?? '',
+      ...(patch.owner_id !== undefined ? { owner_id: patch.owner_id } : {}),
     }
     update((base) =>
       base.map((it) =>
@@ -215,6 +245,7 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
               category: full.category.trim(),
               quantity: full.quantity > 0 ? full.quantity : 1,
               note: full.note.trim(),
+              ...(full.owner_id !== undefined ? { owner_id: full.owner_id } : {}),
             }
           : it,
       ),
@@ -290,12 +321,16 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
           </Button>
         </div>
 
-        {total > 0 && (
+        {total > 0 && !overview && (
           <ProgressBar
             value={total === 0 ? 0 : packedCount / total}
             variant={packedCount === total ? 'default' : 'warning'}
             label="Packing progress"
-            caption={`${packedCount} of ${total} packed`}
+            caption={
+              pp && who !== null
+                ? `${who === '' ? 'Shared' : who === pp.me ? 'Your bag' : `${pp.person(who).name}’s bag`} · ${packedCount} of ${total} packed`
+                : `${packedCount} of ${total} packed`
+            }
           />
         )}
 
@@ -305,13 +340,20 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
           </p>
         )}
 
-        <AddItemForm categories={categories} onAdd={handleAdd} />
+        <AddItemForm
+          categories={categories}
+          onAdd={handleAdd}
+          pp={pp}
+          defaultOwner={pp ? (who ?? pp.me) : ''}
+        />
 
         {loading ? (
           <p className="trip-packing-empty" aria-busy="true">
             Loading packing list…
           </p>
-        ) : total === 0 ? (
+        ) : overview && pp ? (
+          <BagOverview items={list} pp={pp} onPick={(id) => onPickWho?.(id)} />
+        ) : total === 0 && sharedBox.length === 0 ? (
           <p className="trip-packing-empty">
             Nothing packed yet. Add what you need to bring — group items by category (e.g.{' '}
             <em>Safety gear</em>) and check them off as you pack.
@@ -332,6 +374,7 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
                       key={item.id}
                       item={item}
                       categories={categories}
+                      pp={pp}
                       onToggle={() => handleToggle(item)}
                       onEdit={(patch) => handleEdit(item, patch)}
                       onDelete={() => handleDelete(item)}
@@ -340,6 +383,29 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
                 </ul>
               </section>
             ))}
+            {sharedBox.length > 0 && (
+              <section className="packing-group prep-shared-box" aria-label="Shared">
+                <h2 className="packing-group-title">
+                  Shared · for everyone
+                  <span className="packing-group-count">
+                    {sharedBox.filter((it) => it.packed).length}/{sharedBox.length}
+                  </span>
+                </h2>
+                <ul className="packing-list" role="list">
+                  {sharedBox.map((item) => (
+                    <PackingItemRow
+                      key={item.id}
+                      item={item}
+                      categories={categories}
+                      pp={pp}
+                      onToggle={() => handleToggle(item)}
+                      onEdit={(patch) => handleEdit(item, patch)}
+                      onDelete={() => handleDelete(item)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
       </div>
@@ -361,11 +427,18 @@ export function TripPackingPage({ embedded = false }: { embedded?: boolean } = {
 function AddItemForm({
   categories,
   onAdd,
+  pp,
+  defaultOwner,
 }: {
   categories: string[]
   onAdd: (input: PackingItemInput) => void | Promise<void>
+  pp?: PrepPeople
+  defaultOwner: string
 }) {
   const [label, setLabel] = useState('')
+  // Whose bag: follows the list being looked at until picked here.
+  const [picked, setPicked] = useState<{ base: string; owner: string } | null>(null)
+  const owner = picked && picked.base === defaultOwner ? picked.owner : defaultOwner
   const [category, setCategory] = useState('')
   const [quantity, setQuantity] = useState('1')
   const [note, setNote] = useState('')
@@ -375,7 +448,13 @@ function AddItemForm({
     const trimmed = label.trim()
     if (!trimmed) return
     const qty = Math.max(1, Math.round(Number(quantity) || 1))
-    void onAdd({ label: trimmed, category: category.trim(), quantity: qty, note: note.trim() })
+    void onAdd({
+      label: trimmed,
+      category: category.trim(),
+      quantity: qty,
+      note: note.trim(),
+      ...(pp ? { owner_id: owner } : {}),
+    })
     setLabel('')
     setNote('')
     setQuantity('1')
@@ -421,6 +500,14 @@ function AddItemForm({
           onChange={(e) => setNote(e.target.value)}
         />
       </div>
+      {pp && (
+        <ForPicker
+          pp={pp}
+          label="For"
+          value={owner}
+          onChange={(o) => setPicked({ base: defaultOwner, owner: o })}
+        />
+      )}
       <datalist id="packing-categories">
         {categories.map((c) => (
           <option key={c} value={c} />
@@ -430,17 +517,70 @@ function AddItemForm({
   )
 }
 
+// --- Bags at a glance (a bag each, Everyone) --------------------------------
+
+function BagOverview({
+  items,
+  pp,
+  onPick,
+}: {
+  items: PackingItem[]
+  pp: PrepPeople
+  onPick: (who: string) => void
+}) {
+  return (
+    <div className="prep-bags">
+      {pp.lists.map((p) => {
+        const mine = items.filter((it) => (it.owner_id ?? '') === p.id)
+        const done = mine.filter((it) => it.packed).length
+        const left = mine.filter((it) => !it.packed).map((it) => it.label)
+        const name = p.id === '' ? 'Shared' : p.isMe ? 'Your bag' : `${p.name}’s bag`
+        return (
+          <button
+            key={p.id || 'shared'}
+            type="button"
+            className="prep-bag"
+            style={{ '--prep-color': p.color } as React.CSSProperties}
+            onClick={() => onPick(p.id)}
+            aria-label={`${name}: ${done} of ${mine.length} packed`}
+          >
+            <span className="prep-bag-head">
+              <JournalMark person={p} />
+              <span className="prep-bag-name">{name}</span>
+              <span className="prep-bag-count">
+                {done}/{mine.length}
+              </span>
+            </span>
+            <span className="prep-bag-bar">
+              <span style={{ width: `${mine.length ? (done * 100) / mine.length : 0}%` }} />
+            </span>
+            <span className="prep-bag-next">
+              {mine.length === 0
+                ? 'Nothing here yet.'
+                : left.length === 0
+                  ? 'All packed.'
+                  : `Still to pack: ${left.slice(0, 3).join(', ')}${left.length > 3 ? '…' : ''}`}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 // --- Item row (view + inline edit) ------------------------------------------
 
 function PackingItemRow({
   item,
   categories,
+  pp,
   onToggle,
   onEdit,
   onDelete,
 }: {
   item: PackingItem
   categories: string[]
+  pp?: PrepPeople
   onToggle: () => void
   onEdit: (patch: PackingItemInput) => void
   onDelete: () => void
@@ -451,8 +591,10 @@ function PackingItemRow({
   const [category, setCategory] = useState(item.category)
   const [quantity, setQuantity] = useState(String(item.quantity))
   const [note, setNote] = useState(item.note)
+  const [owner, setOwner] = useState(item.owner_id ?? '')
 
   function startEdit() {
+    setOwner(item.owner_id ?? '')
     setLabel(item.label)
     setCategory(item.category)
     setQuantity(String(item.quantity))
@@ -469,6 +611,7 @@ function PackingItemRow({
       category: category.trim(),
       quantity: Math.max(1, Math.round(Number(quantity) || 1)),
       note: note.trim(),
+      ...(pp && owner !== (item.owner_id ?? '') ? { owner_id: owner } : {}),
     })
     setEditing(false)
   }
@@ -513,6 +656,7 @@ function PackingItemRow({
               <option key={c} value={c} />
             ))}
           </datalist>
+          {pp && <ForPicker pp={pp} label="In whose bag" value={owner} onChange={setOwner} />}
           <div className="packing-edit-actions">
             <Button type="submit" size="sm" disabled={!label.trim()}>
               Save
@@ -547,6 +691,12 @@ function PackingItemRow({
           {item.note && <span className="packing-item-note">{item.note}</span>}
         </span>
       </label>
+      {pp && item.packed && (item.owner_id ?? '') === '' && item.packed_by && (
+        <span className="prep-who">
+          <JournalMark person={pp.person(item.packed_by)} />
+          packed
+        </span>
+      )}
       <div className="packing-item-actions">
         <button
           type="button"

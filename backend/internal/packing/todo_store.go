@@ -11,13 +11,13 @@ import (
 // todoColumns is the shared RETURNING/SELECT projection for a to-do. The due
 // date is rendered as YYYY-MM-DD text (NULL when there is no deadline).
 const todoColumns = `id::text, trip_id::text, title, note, to_char(due_date, 'YYYY-MM-DD'),
-	done, position, created_at, updated_at`
+	done, COALESCE(owner_id::text, ''), COALESCE(done_by::text, ''), position, created_at, updated_at`
 
 func scanTodo(row pgx.Row) (Todo, error) {
 	var t Todo
 	var due *string
 	err := row.Scan(&t.ID, &t.TripID, &t.Title, &t.Note, &due,
-		&t.Done, &t.Position, &t.CreatedAt, &t.UpdatedAt)
+		&t.Done, &t.OwnerID, &t.DoneBy, &t.Position, &t.CreatedAt, &t.UpdatedAt)
 	if due != nil {
 		t.DueDate = *due
 	}
@@ -55,14 +55,15 @@ func (s *pgxPackingStore) ListTodos(ctx context.Context, tripID string) ([]Todo,
 // CreateTodo inserts a to-do at the end of the trip's list.
 func (s *pgxPackingStore) CreateTodo(ctx context.Context, in CreateTodo) (Todo, error) {
 	// Idempotent with a client id, as CreateItem.
-	q := `INSERT INTO packing.todos (id, trip_id, title, note, due_date, position)
+	q := `INSERT INTO packing.todos (id, trip_id, title, note, due_date, owner_id, position)
 		VALUES (COALESCE(NULLIF($5, '')::uuid, gen_random_uuid()), $1::uuid, $2, $3, NULLIF($4, '')::date,
+		        NULLIF($6, '')::uuid,
 		        (SELECT COALESCE(MAX(position), 0) + 1 FROM packing.todos WHERE trip_id = $1::uuid))
 		ON CONFLICT (id) DO UPDATE SET updated_at = packing.todos.updated_at
 		WHERE packing.todos.trip_id = EXCLUDED.trip_id
 		RETURNING ` + todoColumns
 
-	t, err := scanTodo(s.pool.QueryRow(ctx, q, in.TripID, in.Title, in.Note, in.DueDate, in.ID))
+	t, err := scanTodo(s.pool.QueryRow(ctx, q, in.TripID, in.Title, in.Note, in.DueDate, in.ID, in.OwnerID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Todo{}, ErrIDTaken
 	}
@@ -81,12 +82,17 @@ func (s *pgxPackingStore) UpdateTodo(ctx context.Context, tripID, todoID string,
 		    due_date   = CASE WHEN $6::boolean THEN NULL
 		                      ELSE COALESCE($5::date, due_date) END,
 		    done       = COALESCE($7, done),
+		    done_by    = CASE WHEN $7::boolean IS NULL THEN done_by
+		                      WHEN $7::boolean THEN NULLIF($9, '')::uuid
+		                      ELSE NULL END,
+		    owner_id   = CASE WHEN $8::text IS NULL THEN owner_id
+		                      ELSE NULLIF($8::text, '')::uuid END,
 		    updated_at = now()
 		WHERE id = $1::uuid AND trip_id = $2::uuid
 		RETURNING ` + todoColumns
 
 	t, err := scanTodo(s.pool.QueryRow(ctx, q, todoID, tripID,
-		in.Title, in.Note, in.DueDate, in.ClearDueDate, in.Done))
+		in.Title, in.Note, in.DueDate, in.ClearDueDate, in.Done, in.Owner, in.Actor))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Todo{}, ErrTodoNotFound
 	}

@@ -23,10 +23,12 @@ type fakeStore struct {
 	todos     []Todo
 	templates map[string]TemplateDetail // keyed by template id
 	seq       int
+	modes     map[string]string   // tripID → prep mode
+	private   map[string][]string // tripID → private user ids
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{templates: map[string]TemplateDetail{}}
+	return &fakeStore{templates: map[string]TemplateDetail{}, modes: map[string]string{}, private: map[string][]string{}}
 }
 
 func (s *fakeStore) nextID(prefix string) string {
@@ -53,7 +55,7 @@ func (s *fakeStore) CreateItem(_ context.Context, in CreateItem) (Item, error) {
 	}
 	now := time.Now()
 	it := Item{
-		ID: idOr(in.ID, s.nextID("item")), TripID: in.TripID, Category: in.Category, Label: in.Label,
+		ID: idOr(in.ID, s.nextID("item")), TripID: in.TripID, OwnerID: in.OwnerID, Category: in.Category, Label: in.Label,
 		Quantity: in.Quantity, Note: in.Note, Position: maxPos + 1, CreatedAt: now, UpdatedAt: now,
 	}
 	s.items = append(s.items, it)
@@ -77,6 +79,13 @@ func (s *fakeStore) UpdateItem(_ context.Context, tripID, itemID string, in Upda
 			}
 			if in.Packed != nil {
 				it.Packed = *in.Packed
+				it.PackedBy = ""
+				if it.Packed {
+					it.PackedBy = in.Actor
+				}
+			}
+			if in.Owner != nil {
+				it.OwnerID = *in.Owner
 			}
 			it.UpdatedAt = time.Now()
 			s.items[i] = it
@@ -145,7 +154,7 @@ func (s *fakeStore) DeleteTemplate(_ context.Context, ownerID, templateID string
 	return nil
 }
 
-func (s *fakeStore) ApplyTemplate(_ context.Context, tripID, ownerID, templateID string) ([]Item, error) {
+func (s *fakeStore) ApplyTemplate(_ context.Context, tripID, ownerID, templateID, bagOwner string) ([]Item, error) {
 	d, ok := s.templates[templateID]
 	if !ok || d.OwnerID != ownerID {
 		return nil, ErrTemplateNotFound
@@ -160,7 +169,7 @@ func (s *fakeStore) ApplyTemplate(_ context.Context, tripID, ownerID, templateID
 	for i, ti := range d.Items {
 		now := time.Now()
 		it := Item{
-			ID: s.nextID("item"), TripID: tripID, Category: ti.Category, Label: ti.Label,
+			ID: s.nextID("item"), TripID: tripID, OwnerID: bagOwner, Category: ti.Category, Label: ti.Label,
 			Quantity: ti.Quantity, Note: ti.Note, Position: maxPos + i + 1, CreatedAt: now, UpdatedAt: now,
 		}
 		s.items = append(s.items, it)

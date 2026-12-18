@@ -51,6 +51,14 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 		m.requireAuth(http.HandlerFunc(m.handleDeleteTodo)))
 
 	// Copy a saved template into the trip's list.
+	// Prep Together or Each person, and private lists.
+	mux.Handle("GET /trips/{tripID}/prep/settings",
+		m.requireAuth(http.HandlerFunc(m.handleGetPrepSettings)))
+	mux.Handle("PUT /trips/{tripID}/prep/settings",
+		m.requireAuth(http.HandlerFunc(m.handleSetPrepMode)))
+	mux.Handle("PUT /trips/{tripID}/prep/privacy",
+		m.requireAuth(http.HandlerFunc(m.handleSetPrepPrivacy)))
+
 	mux.Handle("POST /trips/{tripID}/packing/apply-template",
 		m.requireAuth(http.HandlerFunc(m.handleApplyTemplate)))
 

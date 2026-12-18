@@ -30,8 +30,15 @@ type packingStore interface {
 	GetTemplate(ctx context.Context, ownerID, templateID string) (TemplateDetail, error)
 	DeleteTemplate(ctx context.Context, ownerID, templateID string) error
 	// ApplyTemplate copies the owner's template items into the trip's list,
-	// appended after any existing items, and returns the newly created items.
-	ApplyTemplate(ctx context.Context, tripID, ownerID, templateID string) ([]Item, error)
+	// appended after any existing items, into bagOwner's bag ("" = Shared), and
+	// returns the newly created items.
+	ApplyTemplate(ctx context.Context, tripID, ownerID, templateID, bagOwner string) ([]Item, error)
+
+	// Prep mode and private lists — trip-scoped.
+	PrepMode(ctx context.Context, tripID string) (string, error)
+	SetPrepMode(ctx context.Context, tripID, mode string) error
+	PrivateUsers(ctx context.Context, tripID string) ([]string, error)
+	SetPrivate(ctx context.Context, tripID, userID string, private bool) error
 }
 
 // pgxPackingStore is the Postgres-backed packing store.
@@ -40,12 +47,13 @@ type pgxPackingStore struct {
 }
 
 // itemColumns is the shared RETURNING/SELECT projection for a packing item.
-const itemColumns = `id::text, trip_id::text, category, label, quantity, note, packed, position, created_at, updated_at`
+const itemColumns = `id::text, trip_id::text, category, label, quantity, note, packed,
+	COALESCE(owner_id::text, ''), COALESCE(packed_by::text, ''), position, created_at, updated_at`
 
 func scanItem(row pgx.Row) (Item, error) {
 	var it Item
 	err := row.Scan(&it.ID, &it.TripID, &it.Category, &it.Label, &it.Quantity,
-		&it.Note, &it.Packed, &it.Position, &it.CreatedAt, &it.UpdatedAt)
+		&it.Note, &it.Packed, &it.OwnerID, &it.PackedBy, &it.Position, &it.CreatedAt, &it.UpdatedAt)
 	return it, err
 }
 
@@ -83,14 +91,14 @@ func (s *pgxPackingStore) CreateItem(ctx context.Context, in CreateItem) (Item, 
 	// With a client id the insert is idempotent: a replay returns the stored
 	// row unchanged (later edits replay on their own); an id from another trip
 	// matches no row and is reported as ErrIDTaken.
-	q := `INSERT INTO packing.items (id, trip_id, category, label, quantity, note, position)
-		VALUES (COALESCE(NULLIF($6, '')::uuid, gen_random_uuid()), $1::uuid, $2, $3, $4, $5,
+	q := `INSERT INTO packing.items (id, trip_id, category, label, quantity, note, owner_id, position)
+		VALUES (COALESCE(NULLIF($6, '')::uuid, gen_random_uuid()), $1::uuid, $2, $3, $4, $5, NULLIF($7, '')::uuid,
 		        (SELECT COALESCE(MAX(position), 0) + 1 FROM packing.items WHERE trip_id = $1::uuid))
 		ON CONFLICT (id) DO UPDATE SET updated_at = packing.items.updated_at
 		WHERE packing.items.trip_id = EXCLUDED.trip_id
 		RETURNING ` + itemColumns
 
-	it, err := scanItem(s.pool.QueryRow(ctx, q, in.TripID, in.Category, in.Label, in.Quantity, in.Note, in.ID))
+	it, err := scanItem(s.pool.QueryRow(ctx, q, in.TripID, in.Category, in.Label, in.Quantity, in.Note, in.ID, in.OwnerID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrIDTaken
 	}
@@ -110,12 +118,17 @@ func (s *pgxPackingStore) UpdateItem(ctx context.Context, tripID, itemID string,
 		    quantity   = COALESCE($5, quantity),
 		    note       = COALESCE($6, note),
 		    packed     = COALESCE($7, packed),
+		    packed_by  = CASE WHEN $7::boolean IS NULL THEN packed_by
+		                      WHEN $7::boolean THEN NULLIF($9, '')::uuid
+		                      ELSE NULL END,
+		    owner_id   = CASE WHEN $8::text IS NULL THEN owner_id
+		                      ELSE NULLIF($8::text, '')::uuid END,
 		    updated_at = now()
 		WHERE id = $1::uuid AND trip_id = $2::uuid
 		RETURNING ` + itemColumns
 
 	it, err := scanItem(s.pool.QueryRow(ctx, q, itemID, tripID,
-		in.Category, in.Label, in.Quantity, in.Note, in.Packed))
+		in.Category, in.Label, in.Quantity, in.Note, in.Packed, in.Owner, in.Actor))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrItemNotFound
 	}
@@ -269,7 +282,7 @@ func (s *pgxPackingStore) DeleteTemplate(ctx context.Context, ownerID, templateI
 // one transaction, preserving relative order after any items already there, and
 // returns the newly created items. Returns ErrTemplateNotFound when the template
 // does not exist or belongs to another user.
-func (s *pgxPackingStore) ApplyTemplate(ctx context.Context, tripID, ownerID, templateID string) ([]Item, error) {
+func (s *pgxPackingStore) ApplyTemplate(ctx context.Context, tripID, ownerID, templateID, bagOwner string) ([]Item, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("packing: begin tx: %w", err)
@@ -292,14 +305,14 @@ func (s *pgxPackingStore) ApplyTemplate(ctx context.Context, tripID, ownerID, te
 	q := `WITH base AS (
 		SELECT COALESCE(MAX(position), 0) AS maxpos FROM packing.items WHERE trip_id = $1::uuid
 	)
-	INSERT INTO packing.items (trip_id, category, label, quantity, note, position)
-	SELECT $1::uuid, ti.category, ti.label, ti.quantity, ti.note,
+	INSERT INTO packing.items (trip_id, category, label, quantity, note, owner_id, position)
+	SELECT $1::uuid, ti.category, ti.label, ti.quantity, ti.note, NULLIF($3, '')::uuid,
 	       base.maxpos + ROW_NUMBER() OVER (ORDER BY ti.position ASC, ti.id ASC)
 	FROM packing.template_items ti CROSS JOIN base
 	WHERE ti.template_id = $2::uuid
 	RETURNING ` + itemColumns
 
-	rows, err := tx.Query(ctx, q, tripID, templateID)
+	rows, err := tx.Query(ctx, q, tripID, templateID, bagOwner)
 	if err != nil {
 		return nil, fmt.Errorf("packing: apply template: %w", err)
 	}

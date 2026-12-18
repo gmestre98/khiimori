@@ -18,13 +18,18 @@ const (
 
 // Item is a single packing-list entry in packing.items.
 type Item struct {
-	ID        string
-	TripID    string
-	Category  string
-	Label     string
-	Quantity  int
-	Note      string
-	Packed    bool
+	ID       string
+	TripID   string
+	Category string
+	Label    string
+	Quantity int
+	Note     string
+	Packed   bool
+	// OwnerID is whose bag the item is in: "" for Shared (anyone packs it),
+	// else that person's own (Each person mode).
+	OwnerID string
+	// PackedBy is who ticked it as packed ("" when not packed, or unknown).
+	PackedBy  string
 	Position  int
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -40,6 +45,7 @@ type CreateItem struct {
 	// create returns the existing item instead of adding a second one.
 	ID       string
 	TripID   string
+	OwnerID  string // "" = Shared
 	Category string
 	Label    string
 	Quantity int
@@ -76,6 +82,10 @@ type UpdateItem struct {
 	Quantity *int
 	Note     *string
 	Packed   *bool
+	// Owner moves the item to someone's bag ("" = Shared).
+	Owner *string
+	// Actor is who makes the change; recorded as PackedBy when packing.
+	Actor string
 }
 
 // normalize trims the string fields that are present.
@@ -92,7 +102,7 @@ func (u *UpdateItem) normalize() {
 }
 
 func (u UpdateItem) validate() error {
-	if u.Category == nil && u.Label == nil && u.Quantity == nil && u.Note == nil && u.Packed == nil {
+	if u.Category == nil && u.Label == nil && u.Quantity == nil && u.Note == nil && u.Packed == nil && u.Owner == nil {
 		return errors.New("packing: no fields to update")
 	}
 	// Validate only the fields that are present; a nil field keeps its stored value.
