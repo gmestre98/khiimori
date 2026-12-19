@@ -18,12 +18,16 @@ const dateLayout = "2006-01-02"
 // Todo is a single trip to-do in packing.todos. DueDate is "" when the to-do has
 // no deadline, otherwise YYYY-MM-DD.
 type Todo struct {
-	ID        string
-	TripID    string
-	Title     string
-	Note      string
-	DueDate   string
-	Done      bool
+	ID      string
+	TripID  string
+	Title   string
+	Note    string
+	DueDate string
+	Done    bool
+	// OwnerID is who does it: "" for Shared, else that person (Each person).
+	OwnerID string
+	// DoneBy is who ticked it done ("" when not done, or unknown).
+	DoneBy    string
 	Position  int
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -38,6 +42,7 @@ type CreateTodo struct {
 	// ID is an optional client-made UUID (see CreateItem.ID).
 	ID      string
 	TripID  string
+	OwnerID string // "" = Shared
 	Title   string
 	Note    string
 	DueDate string // "" for no deadline
@@ -73,6 +78,10 @@ type UpdateTodo struct {
 	DueDate      *string
 	ClearDueDate bool
 	Done         *bool
+	// Owner gives the to-do to someone ("" = Shared).
+	Owner *string
+	// Actor is who makes the change; recorded as DoneBy when ticking done.
+	Actor string
 }
 
 func (u *UpdateTodo) normalize() {
@@ -93,7 +102,7 @@ func (u *UpdateTodo) normalize() {
 }
 
 func (u UpdateTodo) validate() error {
-	if u.Title == nil && u.Note == nil && u.DueDate == nil && !u.ClearDueDate && u.Done == nil {
+	if u.Title == nil && u.Note == nil && u.DueDate == nil && !u.ClearDueDate && u.Done == nil && u.Owner == nil {
 		return errors.New("packing: no fields to update")
 	}
 	if u.Title != nil {

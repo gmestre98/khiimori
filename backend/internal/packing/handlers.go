@@ -66,6 +66,8 @@ type itemResponse struct {
 	Quantity  int    `json:"quantity"`
 	Note      string `json:"note"`
 	Packed    bool   `json:"packed"`
+	OwnerID   string `json:"owner_id"`  // "" = Shared
+	PackedBy  string `json:"packed_by"` // who ticked it ("" when not packed)
 	Position  int    `json:"position"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -80,6 +82,8 @@ func itemToResponse(it Item) itemResponse {
 		Quantity:  it.Quantity,
 		Note:      it.Note,
 		Packed:    it.Packed,
+		OwnerID:   it.OwnerID,
+		PackedBy:  it.PackedBy,
 		Position:  it.Position,
 		CreatedAt: it.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		UpdatedAt: it.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
@@ -89,6 +93,7 @@ func itemToResponse(it Item) itemResponse {
 // createItemRequest is the wire shape for adding an item.
 type createItemRequest struct {
 	ID       string `json:"id"`
+	OwnerID  string `json:"owner_id"` // whose bag; "" = Shared
 	Category string `json:"category"`
 	Label    string `json:"label"`
 	Quantity int    `json:"quantity"`
@@ -104,6 +109,7 @@ type updateItemRequest struct {
 	Quantity *int    `json:"quantity"`
 	Note     *string `json:"note"`
 	Packed   *bool   `json:"packed"`
+	OwnerID  *string `json:"owner_id"` // move to someone's bag; "" = Shared
 }
 
 // handleListItems handles GET /trips/{tripID}/packing.
@@ -125,9 +131,16 @@ func (m *Module) handleListItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]itemResponse, len(items))
-	for i, it := range items {
-		resp[i] = itemToResponse(it)
+	hidden, err := m.hiddenFrom(r.Context(), tripID, p.UserID)
+	if err != nil {
+		internalError(w, r, "packing: private lists", err)
+		return
+	}
+	resp := make([]itemResponse, 0, len(items))
+	for _, it := range items {
+		if !hidden[it.OwnerID] {
+			resp = append(resp, itemToResponse(it))
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -150,9 +163,14 @@ func (m *Module) handleCreateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := m.checkOwner(r.Context(), req.OwnerID, tripID); err != nil {
+		ownerError(w, r, err)
+		return
+	}
 	in := CreateItem{
 		ID:       req.ID,
 		TripID:   tripID,
+		OwnerID:  req.OwnerID,
 		Category: req.Category,
 		Label:    req.Label,
 		Quantity: req.Quantity,
@@ -196,9 +214,16 @@ func (m *Module) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// updateItemRequest and UpdateItem share the same field shape (pointers for
-	// partial update), so a direct conversion is clearest.
-	in := UpdateItem(req)
+	if req.OwnerID != nil {
+		if err := m.checkOwner(r.Context(), *req.OwnerID, tripID); err != nil {
+			ownerError(w, r, err)
+			return
+		}
+	}
+	in := UpdateItem{
+		Category: req.Category, Label: req.Label, Quantity: req.Quantity, Note: req.Note,
+		Packed: req.Packed, Owner: req.OwnerID, Actor: p.UserID,
+	}
 	in.normalize()
 	if err := in.validate(); err != nil {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadRequest, "validation_error", err.Error()))
@@ -419,7 +444,17 @@ func (m *Module) handleApplyTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items, err := m.store.ApplyTemplate(r.Context(), tripID, p.UserID, req.TemplateID)
+	// With a list each, a template fills your own bag.
+	bag := ""
+	mode, err := m.store.PrepMode(r.Context(), tripID)
+	if err != nil {
+		internalError(w, r, "packing: prep mode", err)
+		return
+	}
+	if mode == ModeEach {
+		bag = p.UserID
+	}
+	items, err := m.store.ApplyTemplate(r.Context(), tripID, p.UserID, req.TemplateID, bag)
 	if errors.Is(err, ErrTemplateNotFound) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusNotFound, "template_not_found", "template not found"))
 		return

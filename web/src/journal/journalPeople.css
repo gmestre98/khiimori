@@ -223,3 +223,86 @@
 .people-card {
   position: relative;
 }
+.prep-chips {
+  margin: 12px 0 4px;
+}
+/* Who a Prep item is for, and who ticked a Shared one. */
+.prep-who {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.prep-for {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prep-for .segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+}
+.prep-bags {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.prep-bag {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-h);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.prep-bag-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.prep-bag-head .jp-avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+.prep-bag-name {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 600;
+}
+.prep-bag-count {
+  font: 500 13px var(--font-mono, monospace);
+  color: var(--text-secondary);
+}
+.prep-bag-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.prep-bag-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--prep-color, var(--accent));
+}
+.prep-bag-next {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.prep-shared-box {
+  margin-top: 16px;
+  padding: 4px 14px 8px;
+  border-radius: 14px;
+  background: var(--surface-muted);
+}

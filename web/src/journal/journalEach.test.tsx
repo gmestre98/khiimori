@@ -40,6 +40,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     fetchJournalSettings: vi.fn(),
     setJournalMode: vi.fn(),
     setJournalPrivate: vi.fn(),
+    fetchPrepSettings: vi.fn(),
     fetchSharingData: vi.fn(),
     listPeople: vi.fn(),
     translateTexts: vi.fn(),
@@ -116,6 +117,7 @@ beforeEach(async () => {
   )
   vi.mocked(api.fetchJournalSettings).mockResolvedValue(EACH)
   vi.mocked(api.listPeople).mockResolvedValue([])
+  vi.mocked(api.fetchPrepSettings).mockResolvedValue(api.DEFAULT_PREP_SETTINGS)
 })
 afterEach(async () => {
   cleanup()
@@ -180,7 +182,8 @@ describe('How you keep it', () => {
     vi.mocked(api.fetchJournalSettings).mockResolvedValue({ ...EACH, mode: 'together' })
     vi.mocked(api.setJournalMode).mockResolvedValue(EACH)
     render(signedIn(<KeepItCard tripId="trip-1" />))
-    const each = await screen.findByRole('radio', { name: 'Each person' })
+    const journal = await screen.findByRole('radiogroup', { name: 'Journal' })
+    const each = within(journal).getByRole('radio', { name: 'Each person' })
     await waitFor(() => expect(each).toBeEnabled())
     await user.click(each)
     const sheet = screen.getByRole('dialog')
@@ -190,7 +193,7 @@ describe('How you keep it', () => {
     await user.click(within(sheet).getByRole('button', { name: 'Switch to each person' }))
     expect(api.setJournalMode).toHaveBeenCalledWith('trip-1', 'each')
     await waitFor(() =>
-      expect(screen.getByRole('radio', { name: 'Each person' })).toHaveAttribute(
+      expect(within(journal).getByRole('radio', { name: 'Each person' })).toHaveAttribute(
         'aria-checked',
         'true',
       ),
@@ -204,7 +207,10 @@ describe('How you keep it', () => {
     const toggle = await screen.findByRole('switch', { name: 'Others can read my journal' })
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     // Not the owner: the mode can't be changed.
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Together' })).toBeDisabled())
+    const journal = screen.getByRole('radiogroup', { name: 'Journal' })
+    await waitFor(() =>
+      expect(within(journal).getByRole('radio', { name: 'Together' })).toBeDisabled(),
+    )
     vi.mocked(api.fetchJournalSettings).mockResolvedValue({ ...EACH, private: true })
     await user.click(toggle)
     expect(api.setJournalPrivate).toHaveBeenCalledWith('trip-1', true)
