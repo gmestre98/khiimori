@@ -368,6 +368,11 @@ func (a membershipBudgetAuthzAdapter) CanWrite(ctx context.Context, userID, trip
 	return a.inner.Can(ctx, userID, string(trip.ActionWrite), tripID)
 }
 
+// CanManage (budget.Manager): only the trip owner chooses Together or Each person.
+func (a membershipBudgetAuthzAdapter) CanManage(ctx context.Context, userID, tripID string) (bool, error) {
+	return a.inner.Can(ctx, userID, string(trip.ActionManage), tripID)
+}
+
 // membershipPackingAuthzAdapter adapts *sharing.MembershipAuthorizer to packing.Authorizer.
 // CanRead allows Owner/Editor/Viewer; CanWrite allows Owner/Editor only.
 type membershipPackingAuthzAdapter struct {
@@ -413,19 +418,23 @@ func (a tripCostReaderAdapter) GetTripCosts(ctx context.Context, tripID string) 
 	// A stay's cost is only spent once its booking is paid (stays.paid mirrors
 	// booking_status = 'paid'); otherwise it's an upcoming estimate.
 	stayRows, err := a.pool.Query(ctx,
-		`SELECT COALESCE(cost, 0), paid FROM trip.stays WHERE trip_id = $1::uuid AND cost IS NOT NULL AND cost > 0`,
+		`SELECT id::text, name, COALESCE(cost, 0), paid FROM trip.stays WHERE trip_id = $1::uuid AND cost IS NOT NULL AND cost > 0`,
 		tripID)
 	if err != nil {
 		return nil, fmt.Errorf("tripCostReader: query stays: %w", err)
 	}
 	defer stayRows.Close()
 	for stayRows.Next() {
+		var id, name string
 		var amount float64
 		var paid bool
-		if err := stayRows.Scan(&amount, &paid); err != nil {
+		if err := stayRows.Scan(&id, &name, &amount, &paid); err != nil {
 			return nil, fmt.Errorf("tripCostReader: scan stay: %w", err)
 		}
 		out = append(out, budget.ExternalCost{
+			Kind:     "stay",
+			ID:       id,
+			Label:    name,
 			DayID:    "", // trip-level — stays span multiple days
 			Category: budget.CategoryStays,
 			Amount:   amount,
@@ -442,7 +451,7 @@ func (a tripCostReaderAdapter) GetTripCosts(ctx context.Context, tripID string) 
 	// cancelled item drops out of the budget unless it was paid: money already
 	// paid is spent either way.
 	itemRows, err := a.pool.Query(ctx,
-		`SELECT COALESCE(day_id::text, ''), COALESCE(type, ''), COALESCE(kind, ''), COALESCE(cost, 0), status, booking_status
+		`SELECT id::text, title, COALESCE(day_id::text, ''), COALESCE(type, ''), COALESCE(kind, ''), COALESCE(cost, 0), status, booking_status
 		 FROM trip.plan_items
 		 WHERE trip_id = $1::uuid AND cost IS NOT NULL AND cost > 0
 		   AND (status NOT IN ('skipped', 'cancelled') OR booking_status = 'paid')`,
@@ -452,12 +461,15 @@ func (a tripCostReaderAdapter) GetTripCosts(ctx context.Context, tripID string) 
 	}
 	defer itemRows.Close()
 	for itemRows.Next() {
-		var dayID, itemType, kind, status, booking string
+		var id, title, dayID, itemType, kind, status, booking string
 		var amount float64
-		if err := itemRows.Scan(&dayID, &itemType, &kind, &amount, &status, &booking); err != nil {
+		if err := itemRows.Scan(&id, &title, &dayID, &itemType, &kind, &amount, &status, &booking); err != nil {
 			return nil, fmt.Errorf("tripCostReader: scan plan item: %w", err)
 		}
 		out = append(out, budget.ExternalCost{
+			Kind:     "plan_item",
+			ID:       id,
+			Label:    title,
 			DayID:    dayID,
 			Category: planItemCategory(itemType, kind),
 			Amount:   amount,
@@ -469,6 +481,28 @@ func (a tripCostReaderAdapter) GetTripCosts(ctx context.Context, tripID string) 
 	}
 
 	return out, nil
+}
+
+// TripWriters (budget.WriterLister) lists who can edit the trip — the people a
+// shared cost is split between.
+func (a tripCostReaderAdapter) TripWriters(ctx context.Context, tripID string) ([]string, error) {
+	rows, err := a.pool.Query(ctx,
+		`SELECT user_id::text FROM sharing.trip_memberships
+		 WHERE trip_id = $1::uuid AND role IN ('owner', 'editor')
+		 ORDER BY created_at, user_id`, tripID)
+	if err != nil {
+		return nil, fmt.Errorf("tripCostReader: trip writers: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("tripCostReader: scan writer: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // planItemCategory maps a plan item's type string to one of the five fixed

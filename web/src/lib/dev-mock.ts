@@ -390,6 +390,79 @@ const mockPrep = {
   private: false,
   private_users: [] as string[],
 }
+const mockMoney = {
+  mode: (localStorage.getItem('mock-money-mode') ?? 'together') as 'together' | 'each',
+  owners: {
+    'expense/ce-1': { paid_by: 'mock-user', for_user: '' },
+    'expense/ce-2': { paid_by: 'maria', for_user: 'maria' },
+    'plan_item/mock-tea': { paid_by: 'maria', for_user: '' },
+  } as Record<string, { paid_by: string; for_user: string }>,
+  settlements: [] as { id: string; from: string; to: string; amount: number; created_at: string }[],
+}
+// mockMoneySplit mirrors the server's split for a few canned costs.
+function mockMoneySplit() {
+  const writers = ['mock-user', 'maria']
+  const items = [
+    { kind: 'expense', id: 'ce-1', label: 'Street takoyaki', category: 'Food', amount: 6.5 },
+    { kind: 'expense', id: 'ce-2', label: 'Bottle of water', category: 'Other', amount: 2 },
+    {
+      kind: 'plan_item',
+      id: 'mock-tea',
+      label: 'Tea ceremony',
+      category: 'Activities',
+      amount: 58,
+    },
+    { kind: 'stay', id: 'mock-stay', label: 'Kyoto ryokan', category: 'Stays', amount: 320 },
+    { kind: 'expense', id: 'ce-3', label: 'Ryokan dinner', category: 'Food', amount: 86 },
+  ].map((it) => ({
+    ...it,
+    day_id: '',
+    happened: true,
+    paid_by:
+      mockMoney.owners[`${it.kind}/${it.id}`]?.paid_by ?? (it.id === 'ce-3' ? 'mock-user' : ''),
+    for_user: mockMoney.owners[`${it.kind}/${it.id}`]?.for_user ?? '',
+  }))
+  const share: Record<string, number> = {}
+  const paid: Record<string, number> = {}
+  const byCat: Record<string, Record<string, number>> = {}
+  const owes: Record<string, number> = {} // positive: maria owes mock-user
+  for (const it of items) {
+    const forWhom = it.for_user ? [it.for_user] : writers
+    const part = it.amount / forWhom.length
+    for (const w of forWhom) {
+      share[w] = (share[w] ?? 0) + part
+      byCat[w] = byCat[w] ?? {}
+      byCat[w][it.category] = (byCat[w][it.category] ?? 0) + part
+      if (it.paid_by && w !== it.paid_by) owes.x = (owes.x ?? 0) + (w === 'maria' ? part : -part)
+    }
+    if (it.paid_by) paid[it.paid_by] = (paid[it.paid_by] ?? 0) + it.amount
+  }
+  for (const st of mockMoney.settlements)
+    owes.x = (owes.x ?? 0) + (st.from === 'maria' ? -st.amount : st.amount)
+  const net = Math.round((owes.x ?? 0) * 100) / 100
+  return {
+    mode: mockMoney.mode,
+    private: false,
+    private_users: [],
+    writers,
+    items,
+    people: writers.map((w) => ({
+      user_id: w,
+      share: Math.round((share[w] ?? 0) * 100) / 100,
+      paid: paid[w] ?? 0,
+      budget: 900,
+      share_by_category: byCat[w] ?? {},
+      budget_by_category: {},
+    })),
+    balances:
+      net > 0
+        ? [{ from: 'maria', to: 'mock-user', amount: net }]
+        : net < 0
+          ? [{ from: 'mock-user', to: 'maria', amount: -net }]
+          : [],
+    settlements: mockMoney.settlements,
+  }
+}
 const MARIA_DAYS = [
   'My feet will remember this day. Stopped for matcha twice and regret nothing.',
   'Took the slow way round and found a tiny shrine with a cat asleep on the steps.',
@@ -930,6 +1003,34 @@ function resolve(path: string, method: string, search: string, body: unknown): R
       planned_amount: 0,
       actual_amount: 0,
     })
+  // Money: Together or Each person — a canned split for checking the screens.
+  if (/^\/trips\/[^/]+\/money\/settings$/.test(path)) {
+    if (method === 'PUT') {
+      mockMoney.mode = (body as { mode?: string })?.mode === 'each' ? 'each' : 'together'
+      localStorage.setItem('mock-money-mode', mockMoney.mode)
+    }
+    return json({ mode: mockMoney.mode, private: false, private_users: [] })
+  }
+  if (/^\/trips\/[^/]+\/money\/privacy$/.test(path) && method === 'PUT') {
+    return json({
+      mode: mockMoney.mode,
+      private: !!(body as { private?: boolean })?.private,
+      private_users: [],
+    })
+  }
+  if (/^\/trips\/[^/]+\/money\/owners$/.test(path) && method === 'PUT') {
+    const b = body as { kind: string; id: string; paid_by: string; for_user: string }
+    mockMoney.owners[`${b.kind}/${b.id}`] = { paid_by: b.paid_by, for_user: b.for_user }
+    return json(b)
+  }
+  if (/^\/trips\/[^/]+\/money\/settlements$/.test(path) && method === 'POST') {
+    const b = body as { from: string; to: string; amount: number }
+    const st = { id: 'st-' + (mockMoney.settlements.length + 1), created_at: nowIso(), ...b }
+    mockMoney.settlements.push(st)
+    return json(st, 201)
+  }
+  if (/^\/trips\/[^/]+\/money$/.test(path) && method === 'GET') return json(mockMoneySplit())
+
   // cost entries (ad-hoc expenses) — list, plus echo create/update (M12.2 S4).
   if (/\/cost-entries$/.test(path)) {
     if (method === 'GET')
