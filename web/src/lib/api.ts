@@ -244,47 +244,59 @@ export class DriveActionRequiredError extends Error {
 }
 
 // An export with many photos outlasts a single request, so the API answers 202
-// while it is still running and the client asks again. Each answer is itself a
-// long poll (the API holds it for up to ~40s), so no pause is needed in between.
+// while it is still running and the client asks again. Each answer is normally a
+// long poll (the API holds it for up to ~40s); one that comes back sooner is
+// followed by a pause, so nothing in between can turn this into a tight loop.
 const EXPORT_GIVE_UP_MS = 6 * 60_000
-const EXPORT_RETRY_PAUSE_MS = 2_000
+const EXPORT_PAUSE_MS = 2_000
 const EXPORT_MAX_FAILED_POLLS = 5
 
 // requestExport starts an export and waits for it to end, returning the final
 // response. While polling, a dropped connection (a phone that locked its screen,
 // say) or a gateway error is retried a few times: the export carries on without
-// us.
+// us. It gives up only on an answer that the export is still running, so a phone
+// that slept past the limit still asks once more and gets its document.
 async function requestExport(path: string, opts: ExportOptions): Promise<Response> {
   const giveUpAt = Date.now() + EXPORT_GIVE_UP_MS
-  let res = await apiFetch(path, {
+  const started = await apiFetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(opts),
   })
-  if (res.status !== 202) return res
+  if (started.status !== 202) return started
 
-  const { since } = (await res.json()) as { since: string }
+  const { since } = (await started.json()) as { since: string }
   const pollPath = `${path}?since=${encodeURIComponent(since)}`
   let failedPolls = 0
-  while (Date.now() < giveUpAt) {
+  for (;;) {
+    const askedAt = Date.now()
     try {
-      res = await apiFetch(pollPath)
+      const res = await apiFetch(pollPath)
       if (res.status === 202) {
+        if (askedAt >= giveUpAt) throw new ExportTimeoutError()
         failedPolls = 0
-        continue
+      } else if (res.status === 503 || res.status === 504) {
+        // These come from the hosting layer; the API reports its own failures
+        // with other statuses.
+        if (++failedPolls >= EXPORT_MAX_FAILED_POLLS) return res
+      } else {
+        return res
       }
-      // 503/504 come from the hosting layer; the API reports its own failures
-      // with other statuses.
-      if (res.status !== 503 && res.status !== 504) return res
-      failedPolls++
     } catch (err) {
-      failedPolls++
-      if (failedPolls >= EXPORT_MAX_FAILED_POLLS) throw err
+      if (err instanceof ExportTimeoutError) throw err
+      if (++failedPolls >= EXPORT_MAX_FAILED_POLLS) throw err
     }
-    if (failedPolls >= EXPORT_MAX_FAILED_POLLS) return res
-    await new Promise((resolve) => setTimeout(resolve, EXPORT_RETRY_PAUSE_MS))
+    if (Date.now() - askedAt < EXPORT_PAUSE_MS) {
+      await new Promise((resolve) => setTimeout(resolve, EXPORT_PAUSE_MS))
+    }
   }
-  throw new Error('export timed out')
+}
+
+class ExportTimeoutError extends Error {
+  constructor() {
+    super('export timed out')
+    this.name = 'ExportTimeoutError'
+  }
 }
 
 // exportTripToGoogleDoc exports a trip to a Google Doc in the user's Drive

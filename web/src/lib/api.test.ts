@@ -299,13 +299,16 @@ describe('exportTripToGoogleDoc', () => {
   })
 
   it('keeps asking while the export is still running', async () => {
+    vi.useFakeTimers()
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(running())
       .mockResolvedValueOnce(running())
       .mockResolvedValueOnce(json(200, result))
 
-    await expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    const done = expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    await vi.runAllTimersAsync()
+    await done
 
     expect(fetchSpy).toHaveBeenCalledTimes(3)
     expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST')
@@ -340,6 +343,33 @@ describe('exportTripToGoogleDoc', () => {
     await vi.runAllTimersAsync()
     await done
     expect(fetchSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('pauses between answers that come back at once, and gives up in the end', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => running())
+
+    const done = expect(exportTripToGoogleDoc('t1')).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(10_000)
+    // The POST, the first poll, then one poll every 2 seconds.
+    expect(fetchSpy).toHaveBeenCalledTimes(7)
+    await vi.runAllTimersAsync()
+    await done
+  })
+
+  it('asks once more after the phone slept past the limit', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 60 * 60_000)
+        throw new TypeError('network')
+      })
+      .mockResolvedValueOnce(json(200, result))
+
+    const done = expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    await vi.runAllTimersAsync()
+    await done
   })
 
   it('reports a failure that surfaces while waiting', async () => {

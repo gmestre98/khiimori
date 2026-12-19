@@ -122,6 +122,16 @@ describe('service worker — journal photos', () => {
     expect((await data![1].keys()).length).toBe(1)
   })
 
+  it('never stores or replays the status of a running export', async () => {
+    const w = loadWorker()
+    const poll = 'https://app.example/api/trips/t1/export/google-doc?since=x'
+    for (const url of [poll, poll.replace('app.example', 'api.example')]) {
+      // Not handled by the worker at all: the browser goes to the network.
+      expect(await w.get(url)).toBeUndefined()
+    }
+    for (const cache of w.cachesByName.values()) expect(await cache.keys()).toHaveLength(0)
+  })
+
   it('keeps stored photos when a new version of the app activates', async () => {
     const w = loadWorker()
     const cache = await w.caches.open('khiimori-photos')
