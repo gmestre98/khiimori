@@ -25,6 +25,7 @@ const (
 
 type fakeMoneyStore struct {
 	mode        string
+	budgetOwner string
 	private     []string
 	owners      []CostOwner
 	settlements []Settlement
@@ -38,6 +39,13 @@ func (f *fakeMoneyStore) MoneyMode(context.Context, string) (string, error) {
 }
 func (f *fakeMoneyStore) SetMoneyMode(_ context.Context, _, mode string) error {
 	f.mode = mode
+	return nil
+}
+func (f *fakeMoneyStore) BudgetOwner(context.Context, string) (string, error) {
+	return f.budgetOwner, nil
+}
+func (f *fakeMoneyStore) SetBudgetOwner(_ context.Context, _, u string) error {
+	f.budgetOwner = u
 	return nil
 }
 func (f *fakeMoneyStore) PrivateUsers(context.Context, string) ([]string, error) {
@@ -154,7 +162,7 @@ func TestComputeSplit_SharesPaidAndWhoOwesWhom(t *testing.T) {
 		{Kind: "plan_item", ID: "p1", Category: "Transport", Amount: 14.2, PaidBy: ana},            // split: I owe Ana 7.10
 		{Kind: "stay", ID: "s1", Category: "Stays", Amount: 100},                                   // not paid yet: shares only
 	}
-	people, balances := computeSplit(items, []string{me, ana}, nil, 1800, map[string]float64{"Food": 300})
+	people, balances := computeSplit(items, []string{me, ana}, nil, 1800, map[string]float64{"Food": 300}, "")
 	mine, hers := people[0], people[1]
 	if mine.Share != 43+7.1+50 || mine.Paid != 86 || mine.Budget != 900 || mine.BudgetByCategory["Food"] != 150 {
 		t.Fatalf("mine: %+v", mine)
@@ -167,13 +175,19 @@ func TestComputeSplit_SharesPaidAndWhoOwesWhom(t *testing.T) {
 	}
 
 	// Ana pays back 30: 5.90 left. Paying back more flips it.
-	_, balances = computeSplit(items, []string{me, ana}, []Settlement{{From: ana, To: me, Amount: 30}}, 0, nil)
+	_, balances = computeSplit(items, []string{me, ana}, []Settlement{{From: ana, To: me, Amount: 30}}, 0, nil, "")
 	if len(balances) != 1 || balances[0] != (balanceOwed{From: ana, To: me, Amount: 5.9}) {
 		t.Fatalf("after paying back: %+v", balances)
 	}
-	_, balances = computeSplit(items, []string{me, ana}, []Settlement{{From: ana, To: me, Amount: 35.9}}, 0, nil)
+	_, balances = computeSplit(items, []string{me, ana}, []Settlement{{From: ana, To: me, Amount: 35.9}}, 0, nil, "")
 	if len(balances) != 0 {
 		t.Fatalf("settled: %+v", balances)
+	}
+
+	// The whole budget one person's.
+	people, _ = computeSplit(items, []string{me, ana}, nil, 1800, map[string]float64{"Food": 300}, ana)
+	if people[0].Budget != 0 || people[1].Budget != 1800 || people[1].BudgetByCategory["Food"] != 300 {
+		t.Fatalf("budget all hers: %+v", people)
 	}
 }
 
@@ -304,5 +318,45 @@ func TestMoney_OnlyTheOwnerChangesTheMode(t *testing.T) {
 	}
 	if r := call(t, srv, me, "PUT", "/trips/trip-1/money/settings", map[string]string{"mode": "each"}); r.StatusCode != http.StatusOK || money.mode != ModeEach {
 		t.Fatalf("owner: %d %q", r.StatusCode, money.mode)
+	}
+}
+
+func TestMoney_SwitchingWithEverythingSoFarOnePersons(t *testing.T) {
+	t.Parallel()
+	const stay = "aaaaaaaa-0000-0000-0000-000000000003"
+	store := &fakeBudgetStore{listEntries: []CostEntry{{ID: exp1, Category: CategoryFood, Amount: 40, Note: "Dinner"}}}
+	// The stay was already said to be paid by Ana: that stays as it is.
+	money := &fakeMoneyStore{owners: []CostOwner{{Kind: "stay", ID: stay, PaidBy: ana}}}
+	costs := []ExternalCost{
+		{Kind: "plan_item", ID: item1, Label: "Tea ceremony", Category: CategoryActivities, Amount: 58},
+		{Kind: "stay", ID: stay, Label: "Ryokan", Category: CategoryStays, Amount: 300},
+	}
+	srv := moneyServer(t, store, money, costs)
+
+	r := call(t, srv, me, "PUT", "/trips/trip-1/money/settings", map[string]any{"mode": "each", "existing_for": me, "budget_for": me})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("switch: %d", r.StatusCode)
+	}
+	var s moneySettingsResponse
+	_ = json.NewDecoder(r.Body).Decode(&s)
+	if s.Mode != ModeEach || s.BudgetFor != me {
+		t.Fatalf("settings: %+v", s)
+	}
+	got := map[string]CostOwner{}
+	for _, o := range money.owners {
+		got[o.ID] = o
+	}
+	if got[exp1] != (CostOwner{Kind: "expense", ID: exp1, PaidBy: me, ForUser: me}) ||
+		got[item1] != (CostOwner{Kind: "plan_item", ID: item1, PaidBy: me, ForUser: me}) ||
+		got[stay] != (CostOwner{Kind: "stay", ID: stay, PaidBy: ana}) {
+		t.Fatalf("owners: %+v", got)
+	}
+	if r := call(t, srv, me, "PUT", "/trips/trip-1/money/settings", map[string]any{"mode": "each", "budget_for": stranger}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("stranger's budget: want 422, got %d", r.StatusCode)
+	}
+	// Back to splitting the budget evenly.
+	call(t, srv, me, "PUT", "/trips/trip-1/money/settings", map[string]any{"mode": "each", "budget_for": ""})
+	if money.budgetOwner != "" {
+		t.Fatalf("budget owner: %q", money.budgetOwner)
 	}
 }

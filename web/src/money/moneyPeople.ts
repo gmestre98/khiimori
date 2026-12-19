@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import {
-  DEFAULT_PREP_SETTINGS,
+  DEFAULT_MONEY_SETTINGS,
   fetchMoneySettings,
   fetchTripMoney,
   type MoneySettings,
@@ -21,7 +21,7 @@ export function useMoneySettings(tripId: string) {
     fetchMoneySettings(tripId, signal),
   )
   useSettingsRefresh(tripId, res.refresh)
-  return { settings: res.data ?? DEFAULT_PREP_SETTINGS, loaded: res.data !== null }
+  return { settings: res.data ?? DEFAULT_MONEY_SETTINGS, loaded: res.data !== null }
 }
 
 // useMoneyPeople gives the trip's money settings and its people: those a
@@ -33,7 +33,12 @@ export function useMoneyPeople(tripId: string) {
   const writers = tp.people.filter((p) => p.writes)
   // People whose money you can see: you, and the others unless private.
   const visible = writers.filter((p) => p.isMe || !p.private)
-  return { ...tp, settings, loaded, each, writers, visible }
+  // Whose the whole budget is ('' = split evenly between the writers).
+  const budgetFor = writers.some((p) => p.id === settings.budget_for) ? settings.budget_for : ''
+  // budgetPart is how much of the trip's budget is someone's.
+  const budgetPart = (id: string) =>
+    budgetFor ? (id === budgetFor ? 1 : 0) : writers.length ? 1 / writers.length : 0
+  return { ...tp, settings, loaded, each, writers, visible, budgetFor, budgetPart }
 }
 
 export type MoneyPeople = ReturnType<typeof useMoneyPeople>

@@ -62,6 +62,9 @@ type Settlement struct {
 type moneyStore interface {
 	MoneyMode(ctx context.Context, tripID string) (string, error)
 	SetMoneyMode(ctx context.Context, tripID, mode string) error
+	// BudgetOwner is whose the whole budget is ("" = split evenly).
+	BudgetOwner(ctx context.Context, tripID string) (string, error)
+	SetBudgetOwner(ctx context.Context, tripID, userID string) error
 	PrivateUsers(ctx context.Context, tripID string) ([]string, error)
 	SetPrivate(ctx context.Context, tripID, userID string, private bool) error
 	ListOwners(ctx context.Context, tripID string) ([]CostOwner, error)
@@ -95,6 +98,30 @@ func (s *pgxMoneyStore) SetMoneyMode(ctx context.Context, tripID, mode string) e
 		ON CONFLICT (trip_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()`, tripID, mode)
 	if err != nil {
 		return fmt.Errorf("budget: set money mode: %w", err)
+	}
+	return nil
+}
+
+func (s *pgxMoneyStore) BudgetOwner(ctx context.Context, tripID string) (string, error) {
+	var owner string
+	err := s.pool.QueryRow(ctx,
+		`SELECT COALESCE(budget_owner::text, '') FROM budget.trip_settings WHERE trip_id = $1::uuid`, tripID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("budget: budget owner: %w", err)
+	}
+	return owner, nil
+}
+
+func (s *pgxMoneyStore) SetBudgetOwner(ctx context.Context, tripID, userID string) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO budget.trip_settings (trip_id, budget_owner) VALUES ($1::uuid, NULLIF($2, '')::uuid)
+		ON CONFLICT (trip_id) DO UPDATE SET budget_owner = EXCLUDED.budget_owner, updated_at = now()`,
+		tripID, userID)
+	if err != nil {
+		return fmt.Errorf("budget: set budget owner: %w", err)
 	}
 	return nil
 }
@@ -227,7 +254,7 @@ type personMoney struct {
 	UserID           string             `json:"user_id"`
 	Share            float64            `json:"share"`  // what's theirs: own costs + their part of shared ones
 	Paid             float64            `json:"paid"`   // what left their wallet
-	Budget           float64            `json:"budget"` // the trip budget, split evenly
+	Budget           float64            `json:"budget"` // the trip budget: split evenly, or all one person's
 	ShareByCategory  map[string]float64 `json:"share_by_category"`
 	BudgetByCategory map[string]float64 `json:"budget_by_category"`
 }
@@ -241,19 +268,28 @@ type balanceOwed struct {
 func cents(v float64) float64 { return math.Round(v*100) / 100 }
 
 // computeSplit works out each writer's share, what they paid and their
-// budget, and who owes whom after the paying back recorded so far.
+// budget (the trip's split evenly, or all budgetOwner's when set), and who
+// owes whom after the paying back recorded so far.
 func computeSplit(items []moneyItem, writers []string, settlements []Settlement,
-	plannedTotal float64, plannedByCategory map[string]float64,
+	plannedTotal float64, plannedByCategory map[string]float64, budgetOwner string,
 ) ([]personMoney, []balanceOwed) {
 	people := map[string]*personMoney{}
 	n := float64(len(writers))
+	if budgetOwner != "" && !slices.Contains(writers, budgetOwner) {
+		budgetOwner = ""
+	}
 	for _, w := range writers {
 		p := &personMoney{UserID: w, ShareByCategory: map[string]float64{}, BudgetByCategory: map[string]float64{}}
-		if n > 0 {
-			p.Budget = plannedTotal / n
-			for c, v := range plannedByCategory {
-				p.BudgetByCategory[c] = cents(v / n)
-			}
+		part := 0.0
+		switch {
+		case budgetOwner == w:
+			part = 1
+		case budgetOwner == "" && n > 0:
+			part = 1 / n
+		}
+		p.Budget = plannedTotal * part
+		for c, v := range plannedByCategory {
+			p.BudgetByCategory[c] = cents(v * part)
 		}
 		people[w] = p
 	}
@@ -355,6 +391,8 @@ type moneySettingsResponse struct {
 	Mode         string   `json:"mode"`
 	Private      bool     `json:"private"`
 	PrivateUsers []string `json:"private_users"`
+	// BudgetFor is whose the whole budget is ("" = split evenly).
+	BudgetFor string `json:"budget_for"`
 }
 
 func (m *Module) moneySettings(ctx context.Context, tripID, userID string) (moneySettingsResponse, error) {
@@ -366,7 +404,11 @@ func (m *Module) moneySettings(ctx context.Context, tripID, userID string) (mone
 	if err != nil {
 		return moneySettingsResponse{}, err
 	}
-	return moneySettingsResponse{Mode: mode, Private: slices.Contains(private, userID), PrivateUsers: private}, nil
+	owner, err := m.money.BudgetOwner(ctx, tripID)
+	if err != nil {
+		return moneySettingsResponse{}, err
+	}
+	return moneySettingsResponse{Mode: mode, Private: slices.Contains(private, userID), PrivateUsers: private, BudgetFor: owner}, nil
 }
 
 func principalOr401(w http.ResponseWriter, r *http.Request) (authn.Principal, bool) {
@@ -424,6 +466,12 @@ func (m *Module) handleSetMoneyMode(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Mode string `json:"mode"`
+		// When switching to Each person: whose the costs so far are — all one
+		// person's (they paid them and they're theirs), or omitted / "" to
+		// split them equally.
+		ExistingFor *string `json:"existing_for"`
+		// Whose the whole budget is ("" = split evenly); omitted = unchanged.
+		BudgetFor *string `json:"budget_for"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusBadRequest, "invalid_json", "invalid JSON"))
@@ -433,11 +481,50 @@ func (m *Module) handleSetMoneyMode(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusUnprocessableEntity, "validation_error", `mode must be "together" or "each"`))
 		return
 	}
-	if err := m.money.SetMoneyMode(r.Context(), tripID, req.Mode); err != nil {
+	ctx := r.Context()
+	if req.ExistingFor != nil || req.BudgetFor != nil {
+		writers, err := m.writers(ctx, tripID)
+		if err != nil {
+			m.internalError(w, r, "budget: trip writers", err)
+			return
+		}
+		for _, who := range []*string{req.ExistingFor, req.BudgetFor} {
+			if who != nil && checkPerson(*who, writers, true) != nil {
+				httpx.WriteError(w, r, httpx.NewAPIError(http.StatusUnprocessableEntity, "validation_error", errNotWriter.Error()))
+				return
+			}
+		}
+	}
+	if err := m.money.SetMoneyMode(ctx, tripID, req.Mode); err != nil {
 		m.internalError(w, r, "budget: set money mode", err)
 		return
 	}
-	out, err := m.moneySettings(r.Context(), tripID, p.UserID)
+	if req.BudgetFor != nil {
+		if err := m.money.SetBudgetOwner(ctx, tripID, *req.BudgetFor); err != nil {
+			m.internalError(w, r, "budget: set budget owner", err)
+			return
+		}
+	}
+	// The costs so far all one person's: each one nobody has said anything
+	// about yet becomes theirs, paid by them.
+	if req.Mode == ModeEach && req.ExistingFor != nil && *req.ExistingFor != "" {
+		items, err := m.tripItems(ctx, tripID)
+		if err != nil {
+			m.internalError(w, r, "budget: trip items", err)
+			return
+		}
+		for _, it := range items {
+			if it.PaidBy != "" || it.ForUser != "" {
+				continue
+			}
+			o := CostOwner{Kind: it.Kind, ID: it.ID, PaidBy: *req.ExistingFor, ForUser: *req.ExistingFor}
+			if err := m.money.SetOwner(ctx, tripID, o); err != nil {
+				m.internalError(w, r, "budget: set owner", err)
+				return
+			}
+		}
+	}
+	out, err := m.moneySettings(ctx, tripID, p.UserID)
 	if err != nil {
 		m.internalError(w, r, "budget: money settings", err)
 		return
@@ -571,7 +658,7 @@ func (m *Module) handleGetMoney(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	planned := computeRollup(nil, nil, lines, nil)
-	people, balances := computeSplit(items, writers, settlements, planned.PlannedTripTotal, planned.PlannedByCategory)
+	people, balances := computeSplit(items, writers, settlements, planned.PlannedTripTotal, planned.PlannedByCategory, settings.BudgetFor)
 
 	hidden := map[string]bool{}
 	for _, id := range settings.PrivateUsers {
