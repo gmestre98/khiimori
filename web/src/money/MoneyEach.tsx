@@ -73,7 +73,7 @@ export function MoneyEach({
   summary?: React.ReactNode
   mp: MoneyPeople
   money: TripMoney | null
-  // The trip's budget: each person's is it split evenly.
+  // The trip's budget: each person's is a part of it (mp.budgetPart).
   budgetTotal: number
   budgetForCategory: (cat: string) => number
   who: string | null
@@ -81,7 +81,6 @@ export function MoneyEach({
 }) {
   const [settle, setSettle] = useState<BalanceOwed | null>(null)
   const [owner, setOwner] = useState<MoneyItem | null>(null)
-  const n = Math.max(1, money?.writers.length ?? mp.writers.length)
   const people = money?.people ?? []
   const balances = money?.balances ?? []
   const items = money?.items ?? []
@@ -146,7 +145,7 @@ export function MoneyEach({
             <h2 className="eyebrow">Each share · spent / budget</h2>
             {people.map((pm) => {
               const p = mp.person(pm.user_id)
-              const budget = budgetTotal / n
+              const budget = budgetTotal * mp.budgetPart(pm.user_id)
               const pct = budget > 0 ? Math.min(100, (pm.share / budget) * 100) : 0
               return (
                 <div key={pm.user_id} className="money-share">
@@ -182,7 +181,6 @@ export function MoneyEach({
           mp={mp}
           who={who}
           money={money}
-          n={n}
           budgetTotal={budgetTotal}
           budgetForCategory={budgetForCategory}
         />
@@ -264,14 +262,12 @@ function PersonMoneyView({
   mp,
   who,
   money,
-  n,
   budgetTotal,
   budgetForCategory,
 }: {
   mp: MoneyPeople
   who: string
   money: TripMoney | null
-  n: number
   budgetTotal: number
   budgetForCategory: (cat: string) => number
 }) {
@@ -279,7 +275,8 @@ function PersonMoneyView({
   const pm = money?.people.find((x) => x.user_id === who)
   const share = pm?.share ?? 0
   const paid = pm?.paid ?? 0
-  const budget = budgetTotal / n
+  const part = mp.budgetPart(who)
+  const budget = budgetTotal * part
   const mine = p.isMe
   return (
     <>
@@ -300,7 +297,12 @@ function PersonMoneyView({
       <p className="money-rule">
         <b>{mine ? 'Your share' : 'Share'}</b> is what’s {mine ? 'yours' : `${p.name}’s`}: own costs
         plus a part of the shared ones. <b>{mine ? 'You paid' : 'Paid'}</b> is what left{' '}
-        {mine ? 'your' : 'their'} wallet. The budget is the trip’s, split evenly.
+        {mine ? 'your' : 'their'} wallet.{' '}
+        {mp.budgetFor
+          ? mp.budgetFor === who
+            ? `The whole trip budget is ${mine ? 'yours' : `${p.name}’s`}.`
+            : `The trip budget is all ${mp.person(mp.budgetFor).isMe ? 'yours' : `${mp.person(mp.budgetFor).name}’s`}.`
+          : 'The budget is the trip’s, split evenly.'}
       </p>
       <section className="money-cats" aria-label="By category">
         <h2 className="fg-label fg-section-label">
@@ -309,7 +311,7 @@ function PersonMoneyView({
         <ul className="money-cat-list">
           {BUDGET_CATEGORIES.map((cat) => {
             const s = pm?.share_by_category[cat] ?? 0
-            const b = budgetForCategory(cat) / n
+            const b = budgetForCategory(cat) * part
             if (s === 0 && b === 0) return null
             const pct = b > 0 ? Math.min(100, (s / b) * 100) : s > 0 ? 100 : 0
             const over = s > b && s > 0

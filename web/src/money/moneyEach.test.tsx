@@ -28,7 +28,7 @@ vi.mock('../lib/api', async (importOriginal) => {
   }
 })
 
-const EACH = { mode: 'each' as const, private: false, private_users: [] }
+const EACH = { mode: 'each' as const, private: false, private_users: [], budget_for: '' }
 
 const MONEY: TripMoney = {
   ...EACH,
@@ -192,13 +192,31 @@ describe('How you keep it: Money', () => {
     await waitFor(() => expect(each).toBeEnabled())
     await user.click(each)
     const sheet = screen.getByRole('dialog')
-    expect(sheet).toHaveTextContent('split equally')
+    // Whose what's so far is, and whose the budget is.
+    const soFar = within(sheet).getByRole('radiogroup', { name: 'What’s booked and spent so far' })
+    expect(within(soFar).getByRole('radio', { name: 'Split equally' })).toBeChecked()
+    await user.click(within(soFar).getByRole('radio', { name: 'All mine' }))
+    const budget = within(sheet).getByRole('radiogroup', { name: 'The budget' })
+    expect(within(budget).getByRole('radio', { name: 'Split evenly' })).toBeChecked()
     vi.mocked(api.fetchMoneySettings).mockResolvedValue(EACH)
     await user.click(within(sheet).getByRole('button', { name: 'Switch to each person' }))
-    expect(api.setMoneyMode).toHaveBeenCalledWith('trip-1', 'each')
+    expect(api.setMoneyMode).toHaveBeenCalledWith('trip-1', 'each', {
+      existing_for: 'me',
+      budget_for: '',
+    })
     const toggle = await screen.findByRole('switch', { name: 'Others can see my spending' })
     vi.mocked(api.fetchMoneySettings).mockResolvedValue({ ...EACH, private: true })
     await user.click(toggle)
     expect(api.setMoneyPrivate).toHaveBeenCalledWith('trip-1', true)
+
+    // The budget can go all to one person later too.
+    const later = await screen.findByRole('radiogroup', { name: 'Budget' })
+    vi.mocked(api.setMoneyMode).mockResolvedValue({ ...EACH, budget_for: 'maria' })
+    vi.mocked(api.fetchMoneySettings).mockResolvedValue({ ...EACH, budget_for: 'maria' })
+    await user.click(within(later).getByRole('radio', { name: /All Maria/ }))
+    expect(api.setMoneyMode).toHaveBeenLastCalledWith('trip-1', 'each', { budget_for: 'maria' })
+    await waitFor(() =>
+      expect(within(later).getByRole('radio', { name: /All Maria/ })).toBeChecked(),
+    )
   })
 })
