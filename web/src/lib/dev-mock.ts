@@ -392,6 +392,7 @@ const mockPrep = {
 }
 const mockMoney = {
   mode: (localStorage.getItem('mock-money-mode') ?? 'together') as 'together' | 'each',
+  budgetFor: localStorage.getItem('mock-money-budget-for') ?? '',
   owners: {
     'expense/ce-1': { paid_by: 'mock-user', for_user: '' },
     'expense/ce-2': { paid_by: 'maria', for_user: 'maria' },
@@ -1006,10 +1007,20 @@ function resolve(path: string, method: string, search: string, body: unknown): R
   // Money: Together or Each person — a canned split for checking the screens.
   if (/^\/trips\/[^/]+\/money\/settings$/.test(path)) {
     if (method === 'PUT') {
-      mockMoney.mode = (body as { mode?: string })?.mode === 'each' ? 'each' : 'together'
+      const b = body as { mode?: string; budget_for?: string; existing_for?: string }
+      mockMoney.mode = b?.mode === 'each' ? 'each' : 'together'
       localStorage.setItem('mock-money-mode', mockMoney.mode)
+      if (b?.budget_for !== undefined) {
+        mockMoney.budgetFor = b.budget_for
+        localStorage.setItem('mock-money-budget-for', b.budget_for)
+      }
     }
-    return json({ mode: mockMoney.mode, private: false, private_users: [] })
+    return json({
+      mode: mockMoney.mode,
+      private: false,
+      private_users: [],
+      budget_for: mockMoney.budgetFor,
+    })
   }
   if (/^\/trips\/[^/]+\/money\/privacy$/.test(path) && method === 'PUT') {
     return json({

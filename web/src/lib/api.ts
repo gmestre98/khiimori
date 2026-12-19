@@ -1022,7 +1022,10 @@ export interface UpdateCostEntryInput {
 // with their own budget (the trip's, split evenly) while the app keeps track
 // of who paid what, whom it was for, and who owes whom (Each person).
 
-export type MoneySettings = PrepSettings
+export interface MoneySettings extends PrepSettings {
+  // Whose the whole budget is, kept each ('' = the trip's split evenly).
+  budget_for: string
+}
 
 export async function fetchMoneySettings(
   tripId: string,
@@ -1031,7 +1034,7 @@ export async function fetchMoneySettings(
   const res = await apiFetch(`/trips/${tripId}/money/settings`, { signal })
   if (res.status === 401) throw new UnauthorizedError()
   if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
-  return { ...DEFAULT_PREP_SETTINGS, ...((await res.json()) as Partial<MoneySettings>) }
+  return { ...DEFAULT_MONEY_SETTINGS, ...((await res.json()) as Partial<MoneySettings>) }
 }
 
 async function moneyWrite<T>(
@@ -1050,18 +1053,25 @@ async function moneyWrite<T>(
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
-// setMoneyMode switches the trip between Together and Each person (owner only).
-export async function setMoneyMode(tripId: string, mode: JournalMode): Promise<MoneySettings> {
+// setMoneyMode switches the trip between Together and Each person (owner
+// only). Switching to each: existing_for makes everything booked and spent so
+// far one person's ('' or left out = split equally); budget_for makes the
+// whole budget one person's ('' = split evenly; left out = unchanged).
+export async function setMoneyMode(
+  tripId: string,
+  mode: JournalMode,
+  opts: { existing_for?: string; budget_for?: string } = {},
+): Promise<MoneySettings> {
   return {
-    ...DEFAULT_PREP_SETTINGS,
-    ...(await moneyWrite<MoneySettings>(tripId, 'settings', 'PUT', { mode })),
+    ...DEFAULT_MONEY_SETTINGS,
+    ...(await moneyWrite<MoneySettings>(tripId, 'settings', 'PUT', { mode, ...opts })),
   }
 }
 
 // setMoneyPrivate keeps your own spending to yourself, or shows it again.
 export async function setMoneyPrivate(tripId: string, isPrivate: boolean): Promise<MoneySettings> {
   return {
-    ...DEFAULT_PREP_SETTINGS,
+    ...DEFAULT_MONEY_SETTINGS,
     ...(await moneyWrite<MoneySettings>(tripId, 'privacy', 'PUT', { private: isPrivate })),
   }
 }
@@ -2306,6 +2316,8 @@ export const DEFAULT_PREP_SETTINGS: PrepSettings = {
   private: false,
   private_users: [],
 }
+
+export const DEFAULT_MONEY_SETTINGS: MoneySettings = { ...DEFAULT_PREP_SETTINGS, budget_for: '' }
 
 // fetchPrepSettings loads how the trip keeps its prep.
 export async function fetchPrepSettings(

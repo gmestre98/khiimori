@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   setJournalMode,
   setJournalPrivate,
@@ -12,6 +12,8 @@ import { Sheet } from '../components/ui/Sheet'
 import { saveJournalSettings, useJournalPeople } from './journalPeople'
 import { savePrepSettings, usePrepPeople } from '../prep/prepPeople'
 import { saveMoneySettings, useMoneyPeople } from '../money/moneyPeople'
+import { Choices } from '../money/MoneyEach'
+import { wholeChoices } from '../money/moneyChoices'
 import './journalPeople.css'
 
 type Kind = 'journal' | 'prep' | 'money'
@@ -77,9 +79,9 @@ const COPY: Record<
     readableHint:
       'Your own budget and what only you paid for. Shared costs stay visible to everyone in them.',
     toEach: (others) =>
-      `You and ${others} each get your own budget — the trip’s, split evenly. When one of you pays for everyone, the app splits it and keeps track of who owes whom.`,
+      `You and ${others} each get your own budget. When one of you pays for everyone, the app splits it and keeps track of who owes whom.`,
     toEachNote:
-      'What’s booked and spent so far is split equally. Say who paid each thing on the Money tab to see who owes whom.',
+      'Anything you’ve already said who paid for stays as it is. Say who paid the rest on the Money tab to see who owes whom.',
     toTogether: 'From now on the trip has one budget and one pot again.',
     toTogetherNote: 'Who paid what is kept, in case you switch back.',
     eachTitle: 'Keep money separately?',
@@ -97,6 +99,23 @@ export function KeepItCard({ tripId }: { tripId: string }) {
   const pp = usePrepPeople(tripId)
   const mp = useMoneyPeople(tripId)
   const [error, setError] = useState<string | null>(null)
+  // Switching money to each: whose what's so far is, and whose the budget is.
+  const [existingFor, setExistingFor] = useState('')
+  const [budgetFor, setBudgetFor] = useState('')
+  const [budgetBusy, setBudgetBusy] = useState(false)
+
+  async function changeBudgetFor(id: string) {
+    setBudgetBusy(true)
+    setError(null)
+    try {
+      saveMoneySettings(tripId, await setMoneyMode(tripId, 'each', { budget_for: id }))
+    } catch {
+      setError('Couldn’t save that. Check your connection and try again.')
+    } finally {
+      setBudgetBusy(false)
+    }
+  }
+  const budgetOwner = mp.budgetFor ? mp.person(mp.budgetFor) : null
 
   const others =
     jp.people
@@ -139,8 +158,61 @@ export function KeepItCard({ tripId }: { tripId: string }) {
         canWrite={mp.canWrite}
         others={others}
         onError={setError}
-        setMode={async (mode) => saveMoneySettings(tripId, await setMoneyMode(tripId, mode))}
+        setMode={async (mode) =>
+          saveMoneySettings(
+            tripId,
+            await setMoneyMode(
+              tripId,
+              mode,
+              mode === 'each' ? { existing_for: existingFor, budget_for: budgetFor } : {},
+            ),
+          )
+        }
         setPrivate={async (p) => saveMoneySettings(tripId, await setMoneyPrivate(tripId, p))}
+        onConfirm={() => {
+          setExistingFor('')
+          setBudgetFor(mp.budgetFor)
+        }}
+        eachChoices={
+          mp.writers.length > 1 && (
+            <>
+              <Choices
+                label="What’s booked and spent so far"
+                options={wholeChoices(mp, 'Split equally')}
+                value={existingFor}
+                onChange={setExistingFor}
+              />
+              <Choices
+                label="The budget"
+                options={wholeChoices(mp, 'Split evenly')}
+                value={budgetFor}
+                onChange={setBudgetFor}
+              />
+            </>
+          )
+        }
+        eachRow={
+          mp.writers.length > 1 &&
+          (mp.isOwner ? (
+            <div className="keep-it-row" aria-busy={budgetBusy}>
+              <Choices
+                label="Budget"
+                options={wholeChoices(mp, 'Split evenly')}
+                value={mp.budgetFor}
+                onChange={(id) => id !== mp.budgetFor && !budgetBusy && void changeBudgetFor(id)}
+              />
+            </div>
+          ) : (
+            <div className="keep-it-row">
+              <span className="keep-it-name">Budget</span>
+              <p className="keep-it-hint">
+                {budgetOwner
+                  ? `The trip’s budget is all ${budgetOwner.isMe ? 'yours' : `${budgetOwner.name}’s`}.`
+                  : 'The trip’s budget is split evenly between you.'}
+              </p>
+            </div>
+          ))
+        }
       />
       <p className="keep-it-foot">
         {jp.isOwner
@@ -166,6 +238,9 @@ function KeepRow({
   onError,
   setMode,
   setPrivate,
+  onConfirm,
+  eachChoices,
+  eachRow,
 }: {
   kind: Kind
   each: boolean
@@ -176,6 +251,11 @@ function KeepRow({
   onError: (msg: string | null) => void
   setMode: (mode: JournalMode) => Promise<void>
   setPrivate: (isPrivate: boolean) => Promise<void>
+  // Called as the switch sheet opens.
+  onConfirm?: () => void
+  // Choices asked on switching to each person, and a row shown while each.
+  eachChoices?: ReactNode
+  eachRow?: ReactNode
 }) {
   const c = COPY[kind]
   const [confirm, setConfirm] = useState<JournalMode | null>(null)
@@ -203,7 +283,11 @@ function KeepRow({
       aria-checked={mode === m}
       className={mode === m ? 'segmented-btn segmented-btn--active' : 'segmented-btn'}
       disabled={!isOwner || busy}
-      onClick={() => mode !== m && setConfirm(m)}
+      onClick={() => {
+        if (mode === m) return
+        onConfirm?.()
+        setConfirm(m)
+      }}
     >
       {label}
     </button>
@@ -245,6 +329,7 @@ function KeepRow({
           </button>
         </div>
       )}
+      {each && eachRow}
       <Sheet
         open={confirm !== null}
         onClose={() => setConfirm(null)}
@@ -253,6 +338,9 @@ function KeepRow({
         <div className="keep-it-sheet">
           <h2 className="sheet-title">{confirm === 'each' ? c.eachTitle : c.togetherTitle}</h2>
           <p>{confirm === 'each' ? c.toEach(others) : c.toTogether}</p>
+          {confirm === 'each' && eachChoices && (
+            <div className="keep-it-choices">{eachChoices}</div>
+          )}
           <p className="keep-it-note">{confirm === 'each' ? c.toEachNote : c.toTogetherNote}</p>
           <button
             type="button"
