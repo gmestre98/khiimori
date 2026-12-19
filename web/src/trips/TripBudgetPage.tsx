@@ -6,6 +6,7 @@ import {
   fetchBudgetRollup,
   fetchDay,
   listCostEntries,
+  type BudgetCategory,
   type BudgetLine,
   type BudgetRollup,
   type CostEntry,
@@ -20,6 +21,8 @@ import { cacheKeys } from '../lib/cacheKeys'
 import { shortDate } from '../lib/format'
 import { useIsOnline } from '../lib/useIsOnline'
 import { patchRollupPlanned } from './budgetModel'
+import { moneyChanged, useMoneyPeople, useTripMoney } from '../money/moneyPeople'
+import { MoneyEach } from '../money/MoneyEach'
 
 // MoneySummary leads the Money tab: Booked (everything committed — spent plus
 // planned costs not yet done/paid), Spent, and Budget. When the plan already
@@ -163,6 +166,11 @@ export function TripBudgetPage() {
   const [entries, setEntries] = useState<CostEntry[]>([])
   const [dayOptions, setDayOptions] = useState<DayOption[]>([])
   const [error, setError] = useState<string | null>(null)
+  // Money kept each: the people, the split, and whose money is shown
+  // (null = everyone's).
+  const mp = useMoneyPeople(tripId ?? '')
+  const money = useTripMoney(tripId ?? '', mp.each)
+  const [who, setWho] = useState<string | null>(null)
   // Mirror the latest rollup into a ref so loadRollup's error handler can tell
   // "nothing cached/loaded yet" (surface an error) from "already showing data"
   // (keep it — non-destructive refresh) without depending on stale state.
@@ -302,6 +310,7 @@ export function TripBudgetPage() {
       return next
     })
     loadRollup()
+    if (tripId) moneyChanged(tripId)
   }
 
   function handleEntryUpdated(entry: CostEntry) {
@@ -311,6 +320,7 @@ export function TripBudgetPage() {
       return next
     })
     loadRollup()
+    if (tripId) moneyChanged(tripId)
   }
 
   function handleEntryDeleted(id: string) {
@@ -335,17 +345,47 @@ export function TripBudgetPage() {
         </p>
       )}
 
-      {rollup && <MoneySummary rollup={rollup} dayCount={tripDates.length} />}
-      <p className="money-rule">
-        <b>Spent</b> is everything paid, plus things you ticked done. <b>Booked</b> adds what’s
-        still to pay.
-      </p>
+      {mp.each && (
+        <MoneyEach
+          tripId={tripId}
+          mp={mp}
+          money={money}
+          budgetTotal={rollup ? tripBudgetTotal(rollup, tripDates.length) : 0}
+          budgetForCategory={(c) =>
+            rollup ? tripBudgetForCategory(rollup, tripDates.length, c as BudgetCategory) : 0
+          }
+          who={who}
+          onWho={setWho}
+          summary={
+            <>
+              {rollup && <MoneySummary rollup={rollup} dayCount={tripDates.length} />}
+              <p className="money-rule">
+                <b>Spent</b> is everything paid, plus things you ticked done. <b>Booked</b> adds
+                what’s still to pay.
+              </p>
+            </>
+          }
+        />
+      )}
+      {!mp.each && (
+        <>
+          {rollup && <MoneySummary rollup={rollup} dayCount={tripDates.length} />}
+          <p className="money-rule">
+            <b>Spent</b> is everything paid, plus things you ticked done. <b>Booked</b> adds what’s
+            still to pay.
+          </p>
+        </>
+      )}
       <MoneyUnpaid tripId={trip.id} tripDays={tripDays} onChanged={() => loadRollup()} />
       <MoneyPackages trip={trip} tripDays={tripDays} onChanged={() => loadRollup()} />
-      {rollup && <MoneyCategories rollup={rollup} dayCount={tripDates.length} tripId={trip.id} />}
+      {rollup && (!mp.each || who === null) && (
+        <MoneyCategories rollup={rollup} dayCount={tripDates.length} tripId={trip.id} />
+      )}
 
       <TripExpenses
         tripId={tripId}
+        mp={mp.each ? mp : undefined}
+        owners={money?.items}
         entries={entries}
         dayOptions={dayOptions}
         onAdded={handleEntryAdded}

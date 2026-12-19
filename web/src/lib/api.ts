@@ -955,12 +955,143 @@ export interface CreateCostEntryInput {
   category: BudgetCategory
   amount: number
   note?: string
+  // With money kept each: who paid it, and whom it was for ('' = split equally).
+  paid_by?: string
+  for_user?: string
 }
 
 export interface UpdateCostEntryInput {
   category: BudgetCategory
   amount: number
   note?: string
+  paid_by?: string
+  for_user?: string
+}
+
+// --- Money: Together or Each person -----------------------------------------
+//
+// Like the journal and prep: one budget and one pot (Together), or everyone
+// with their own budget (the trip's, split evenly) while the app keeps track
+// of who paid what, whom it was for, and who owes whom (Each person).
+
+export type MoneySettings = PrepSettings
+
+export async function fetchMoneySettings(
+  tripId: string,
+  signal?: AbortSignal,
+): Promise<MoneySettings> {
+  const res = await apiFetch(`/trips/${tripId}/money/settings`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return { ...DEFAULT_PREP_SETTINGS, ...((await res.json()) as Partial<MoneySettings>) }
+}
+
+async function moneyWrite<T>(
+  tripId: string,
+  path: string,
+  method: string,
+  body?: object,
+): Promise<T> {
+  const res = await apiFetch(`/trips/${tripId}/money/${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return (res.status === 204 ? undefined : await res.json()) as T
+}
+
+// setMoneyMode switches the trip between Together and Each person (owner only).
+export async function setMoneyMode(tripId: string, mode: JournalMode): Promise<MoneySettings> {
+  return {
+    ...DEFAULT_PREP_SETTINGS,
+    ...(await moneyWrite<MoneySettings>(tripId, 'settings', 'PUT', { mode })),
+  }
+}
+
+// setMoneyPrivate keeps your own spending to yourself, or shows it again.
+export async function setMoneyPrivate(tripId: string, isPrivate: boolean): Promise<MoneySettings> {
+  return {
+    ...DEFAULT_PREP_SETTINGS,
+    ...(await moneyWrite<MoneySettings>(tripId, 'privacy', 'PUT', { private: isPrivate })),
+  }
+}
+
+export type CostKind = 'expense' | 'plan_item' | 'stay' | 'package'
+
+// MoneyItem is one cost of the trip with who paid it ('' = not known / not
+// paid yet) and whom it was for ('' = split equally).
+export interface MoneyItem {
+  kind: CostKind
+  id: string
+  label: string
+  category: string
+  day_id: string
+  amount: number
+  happened: boolean
+  paid_by: string
+  for_user: string
+}
+
+export interface PersonMoney {
+  user_id: string
+  share: number // what's theirs: own costs + their part of shared ones
+  paid: number // what left their wallet
+  budget: number
+  share_by_category: Record<string, number>
+  budget_by_category: Record<string, number>
+}
+
+export interface BalanceOwed {
+  from: string
+  to: string
+  amount: number
+}
+
+export interface MoneySettlement {
+  id: string
+  from: string
+  to: string
+  amount: number
+  created_at: string
+}
+
+export interface TripMoney extends MoneySettings {
+  writers: string[]
+  items: MoneyItem[]
+  people: PersonMoney[]
+  balances: BalanceOwed[]
+  settlements: MoneySettlement[]
+}
+
+// fetchTripMoney loads the trip's money split by person (GET /money).
+export async function fetchTripMoney(tripId: string, signal?: AbortSignal): Promise<TripMoney> {
+  const res = await apiFetch(`/trips/${tripId}/money`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return (await res.json()) as TripMoney
+}
+
+// setCostOwner says who paid one cost and whom it was for.
+export function setCostOwner(
+  tripId: string,
+  owner: { kind: CostKind; id: string; paid_by: string; for_user: string },
+): Promise<unknown> {
+  return moneyWrite(tripId, 'owners', 'PUT', owner)
+}
+
+// addSettlement records from paying to back (the app never moves money).
+export function addSettlement(
+  tripId: string,
+  s: { from: string; to: string; amount: number },
+): Promise<MoneySettlement> {
+  return moneyWrite<MoneySettlement>(tripId, 'settlements', 'POST', s)
+}
+
+// deleteSettlement removes a paying-back record.
+export function deleteSettlement(tripId: string, id: string): Promise<void> {
+  return moneyWrite<void>(tripId, `settlements/${id}`, 'DELETE')
 }
 
 // listCostEntries calls GET /trips/:id/cost-entries and returns the trip's

@@ -6,6 +6,11 @@ import "context"
 // TripCostReader. It carries a pre-mapped Category so the budget module never
 // imports the trip module.
 type ExternalCost struct {
+	// Kind and ID say which cost it is ("stay" or "plan_item"), and Label what
+	// it's called — for telling who paid it. Empty in older callers.
+	Kind  string
+	ID    string
+	Label string
 	// DayID is the day this cost belongs to; empty means trip-level (e.g. a
 	// stay that spans multiple days and contributes to the whole-trip total).
 	DayID    string

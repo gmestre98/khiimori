@@ -4,14 +4,17 @@ import {
   setJournalPrivate,
   setPrepMode,
   setPrepPrivate,
+  setMoneyMode,
+  setMoneyPrivate,
   type JournalMode,
 } from '../lib/api'
 import { Sheet } from '../components/ui/Sheet'
 import { saveJournalSettings, useJournalPeople } from './journalPeople'
 import { savePrepSettings, usePrepPeople } from '../prep/prepPeople'
+import { saveMoneySettings, useMoneyPeople } from '../money/moneyPeople'
 import './journalPeople.css'
 
-type Kind = 'journal' | 'prep'
+type Kind = 'journal' | 'prep' | 'money'
 
 // What each kept-together-or-each thing says, in the card and when switching.
 const COPY: Record<
@@ -66,15 +69,33 @@ const COPY: Record<
     keepTogether: 'Keep one list together',
     keepEach: 'Keep a list each',
   },
+  money: {
+    name: 'Money',
+    together: 'One budget and one pot for the trip — good for couples.',
+    each: 'Everyone has their own budget. Shared costs are split, and the app keeps track of who owes whom.',
+    readable: 'Others can see my spending',
+    readableHint:
+      'Your own budget and what only you paid for. Shared costs stay visible to everyone in them.',
+    toEach: (others) =>
+      `You and ${others} each get your own budget — the trip’s, split evenly. When one of you pays for everyone, the app splits it and keeps track of who owes whom.`,
+    toEachNote:
+      'What’s booked and spent so far is split equally. Say who paid each thing on the Money tab to see who owes whom.',
+    toTogether: 'From now on the trip has one budget and one pot again.',
+    toTogetherNote: 'Who paid what is kept, in case you switch back.',
+    eachTitle: 'Keep money separately?',
+    togetherTitle: 'One budget together?',
+    keepTogether: 'Keep one budget together',
+    keepEach: 'Keep money separately',
+  },
 }
 
 // KeepItCard is the Sharing page's "How you keep it" card: whether the trip
-// keeps its journal and its prep Together or Each person (the owner chooses),
-// and — for each kept each — whether the others can see yours. Money gets the
-// same choice next.
+// keeps its journal, prep and money Together or Each person (the owner chooses),
+// and — for each kept each — whether the others can see yours.
 export function KeepItCard({ tripId }: { tripId: string }) {
   const jp = useJournalPeople(tripId)
   const pp = usePrepPeople(tripId)
+  const mp = useMoneyPeople(tripId)
   const [error, setError] = useState<string | null>(null)
 
   const others =
@@ -110,12 +131,17 @@ export function KeepItCard({ tripId }: { tripId: string }) {
         setMode={async (mode) => savePrepSettings(tripId, await setPrepMode(tripId, mode))}
         setPrivate={async (p) => savePrepSettings(tripId, await setPrepPrivate(tripId, p))}
       />
-      <div className="keep-it-row keep-it-row--soon" aria-disabled="true">
-        <span className="keep-it-name">
-          Money <span className="keep-it-next">Next</span>
-        </span>
-        <p className="keep-it-hint">Kept together for now — the same choice is coming.</p>
-      </div>
+      <KeepRow
+        kind="money"
+        each={mp.each}
+        isPrivate={mp.settings.private}
+        isOwner={mp.isOwner}
+        canWrite={mp.canWrite}
+        others={others}
+        onError={setError}
+        setMode={async (mode) => saveMoneySettings(tripId, await setMoneyMode(tripId, mode))}
+        setPrivate={async (p) => saveMoneySettings(tripId, await setMoneyPrivate(tripId, p))}
+      />
       <p className="keep-it-foot">
         {jp.isOwner
           ? 'Only you, the trip owner, choose Together or Each person. Nothing is lost when you switch.'

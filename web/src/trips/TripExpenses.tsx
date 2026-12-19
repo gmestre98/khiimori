@@ -7,11 +7,17 @@ import {
   type BudgetCategory,
   type CostEntry,
   type CreateCostEntryInput,
+  type MoneyItem,
   type UpdateCostEntryInput,
 } from '../lib/api'
 import { enqueue } from '../lib/mutationQueue'
 import { useIsOnline } from '../lib/useIsOnline'
 import { euro } from '../lib/format'
+
+import type { MoneyPeople } from '../money/moneyPeople'
+import { Choices } from '../money/MoneyEach'
+import { forChoices, paidByChoices, splitLabel } from '../money/moneyChoices'
+import { JournalMark } from '../journal/JournalMark'
 
 // DayOption is a trip day the expense form can pin a cost to.
 export interface DayOption {
@@ -26,12 +32,17 @@ function ExpenseRow({
   entry,
   dayLabel,
   isOnline,
+  mp,
+  owner,
   onUpdated,
   onDeleted,
 }: {
   entry: CostEntry
   dayLabel: string | null
   isOnline: boolean
+  // With money kept each: the people and who paid this one.
+  mp?: MoneyPeople
+  owner?: MoneyItem
   onUpdated: (e: CostEntry) => void
   onDeleted: (id: string) => void
 }) {
@@ -133,6 +144,19 @@ function ExpenseRow({
       <span className="expense-amount num">{euro(entry.amount)}</span>
       {entry.note && <span className="expense-note">{entry.note}</span>}
       <span className="expense-day meta">{dayLabel ?? 'Whole trip'}</span>
+      {mp && owner && (
+        <span className="expense-payer">
+          {owner.paid_by ? (
+            <>
+              <JournalMark person={mp.person(owner.paid_by)} />
+              paid by {mp.person(owner.paid_by).name}
+            </>
+          ) : (
+            'who paid?'
+          )}{' '}
+          · {splitLabel(mp, owner.for_user)}
+        </span>
+      )}
       <div className="expense-row-actions">
         <button
           type="button"
@@ -160,6 +184,8 @@ function ExpenseRow({
 // as spent (they are logged after paying), unlike a plan item's estimated cost.
 export function TripExpenses({
   tripId,
+  mp,
+  owners,
   entries,
   dayOptions,
   onAdded,
@@ -167,6 +193,9 @@ export function TripExpenses({
   onDeleted,
 }: {
   tripId: string
+  // With money kept each: the people, and who paid each cost.
+  mp?: MoneyPeople
+  owners?: MoneyItem[]
   entries: CostEntry[]
   dayOptions: DayOption[]
   onAdded: (e: CostEntry) => void
@@ -179,6 +208,8 @@ export function TripExpenses({
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [dayId, setDayId] = useState('')
+  const [paidBy, setPaidBy] = useState('')
+  const [forUser, setForUser] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const amountRef = useRef<HTMLInputElement>(null)
@@ -191,6 +222,8 @@ export function TripExpenses({
     setAmount('')
     setNote('')
     setDayId('')
+    setPaidBy(mp?.me ?? '')
+    setForUser('')
     setError(null)
     setOpen(true)
     setTimeout(() => amountRef.current?.focus(), 0)
@@ -210,6 +243,7 @@ export function TripExpenses({
       amount: val,
       note: note.trim() || undefined,
       day_id: dayId || undefined,
+      ...(mp ? { paid_by: paidBy, for_user: forUser } : {}),
     }
     try {
       if (!isOnline) {
@@ -301,6 +335,22 @@ export function TripExpenses({
                 </option>
               ))}
             </select>
+            {mp && (
+              <>
+                <Choices
+                  label="Paid by"
+                  options={paidByChoices(mp, false)}
+                  value={paidBy}
+                  onChange={setPaidBy}
+                />
+                <Choices
+                  label="For"
+                  options={forChoices(mp)}
+                  value={forUser}
+                  onChange={setForUser}
+                />
+              </>
+            )}
             {error && <span className="expense-error">{error}</span>}
             <div className="expense-form-actions">
               <button
@@ -324,6 +374,8 @@ export function TripExpenses({
                 entry={e}
                 dayLabel={e.day_id ? dayLabelFor(e.day_id) : null}
                 isOnline={isOnline}
+                mp={mp}
+                owner={owners?.find((o) => o.kind === 'expense' && o.id === e.id)}
                 onUpdated={onUpdated}
                 onDeleted={onDeleted}
               />
