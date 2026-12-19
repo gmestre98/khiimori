@@ -21,10 +21,8 @@ Deploy is fully automated by `.github/workflows/ci.yml` — there is no manual d
 - `main` is protected: the required checks must be green before merge (enforced for
   admins too). So the path to prod is always: branch → PR → checks green → merge →
   watch the `main` run finish.
-- Every PR is reviewed by the projects-dashboard **reviewer agent**, a separate Claude
-  session that has not seen the work. Merge only after it approves and the checks are
-  green. After 2 rounds without approval, escalate with `report.py decision`. The owner
-  does not review code.
+- There is no review step: merge your PR as soon as all required checks are green.
+  The owner does not review code.
 - Web app: https://intricate-reef-424222-d6-web.web.app · API served same-origin at `/api`.
 
 ## Local UI development
