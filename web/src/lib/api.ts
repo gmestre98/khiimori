@@ -2004,6 +2004,11 @@ export interface PackingItem {
   quantity: number
   note: string
   packed: boolean
+  // Whose bag it's in: '' for Shared (a list each), else that person. Absent
+  // in older caches.
+  owner_id?: string
+  // Who ticked it as packed ('' when not packed).
+  packed_by?: string
   position: number
   created_at: string
   updated_at: string
@@ -2018,6 +2023,7 @@ export interface PackingItemInput {
   label: string
   quantity?: number
   note?: string
+  owner_id?: string // whose bag; '' = Shared
 }
 
 // PackingItemPatch is a partial update (PATCH): omitted fields are left unchanged,
@@ -2028,6 +2034,7 @@ export interface PackingItemPatch {
   quantity?: number
   note?: string
   packed?: boolean
+  owner_id?: string // move to someone's bag; '' = Shared
 }
 
 // PackingValidationError carries the API's 400 message so the form can show it.
@@ -2110,6 +2117,10 @@ export interface TripTodo {
   note: string
   due_date: string | null
   done: boolean
+  // Who does it: '' for Shared (a list each), else that person.
+  owner_id?: string
+  // Who ticked it done ('' when not done).
+  done_by?: string
   position: number
   created_at: string
   updated_at: string
@@ -2122,6 +2133,7 @@ export interface TodoInput {
   title: string
   note?: string
   due_date?: string | null
+  owner_id?: string // who does it; '' = Shared
 }
 
 // TodoPatch is a partial update (PATCH): omitted fields are left unchanged;
@@ -2131,6 +2143,57 @@ export interface TodoPatch {
   note?: string
   due_date?: string | null
   done?: boolean
+  owner_id?: string // give it to someone; '' = Shared
+}
+
+// --- Prep: Together or Each person --------------------------------------------
+//
+// Like the journal: a trip keeps one set of to-dos and one packing list
+// (Together), or everyone has their own to-dos and bag plus a Shared list for
+// what's for everyone (Each person). Anyone can keep their own private.
+
+export interface PrepSettings {
+  mode: JournalMode
+  private: boolean
+  private_users: string[]
+}
+
+export const DEFAULT_PREP_SETTINGS: PrepSettings = {
+  mode: 'together',
+  private: false,
+  private_users: [],
+}
+
+// fetchPrepSettings loads how the trip keeps its prep.
+export async function fetchPrepSettings(
+  tripId: string,
+  signal?: AbortSignal,
+): Promise<PrepSettings> {
+  const res = await apiFetch(`/trips/${tripId}/prep/settings`, { signal })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return { ...DEFAULT_PREP_SETTINGS, ...((await res.json()) as Partial<PrepSettings>) }
+}
+
+async function putPrepSetting(tripId: string, path: string, body: object): Promise<PrepSettings> {
+  const res = await apiFetch(`/trips/${tripId}/prep/${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) throw new UnauthorizedError()
+  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+  return { ...DEFAULT_PREP_SETTINGS, ...((await res.json()) as Partial<PrepSettings>) }
+}
+
+// setPrepMode switches the trip between Together and Each person (owner only).
+export function setPrepMode(tripId: string, mode: JournalMode): Promise<PrepSettings> {
+  return putPrepSetting(tripId, 'settings', { mode })
+}
+
+// setPrepPrivate keeps your own to-dos and bag to yourself, or shows them again.
+export function setPrepPrivate(tripId: string, isPrivate: boolean): Promise<PrepSettings> {
+  return putPrepSetting(tripId, 'privacy', { private: isPrivate })
 }
 
 async function todoValidationError(res: Response): Promise<PackingValidationError> {

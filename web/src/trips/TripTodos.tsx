@@ -18,6 +18,9 @@ import { hasPending, type MutationKind } from '../lib/mutationQueue'
 import { SYNCED_EVENT } from '../lib/replayQueue'
 import { localToday } from '../lib/format'
 import { dueLabel, groupTodos, shortDate } from './todoGroups'
+import type { PrepPeople } from '../prep/prepPeople'
+import { ForPicker } from '../prep/ForPicker'
+import { JournalMark } from '../journal/JournalMark'
 
 const TODO_KINDS: MutationKind[] = ['createTodo', 'updateTodo', 'deleteTodo']
 
@@ -36,7 +39,17 @@ function sortTodos(list: TripTodo[]): TripTodo[] {
 // Optimistic like the packing list: cached first paint, then revalidated; a
 // failed write re-syncs from the server. Works offline: changes show at once and
 // are queued when they can't be sent (see writeOrQueue), then sync later.
-export function TripTodos({ tripId }: { tripId: string }) {
+export function TripTodos({
+  tripId,
+  pp,
+  who = null,
+}: {
+  tripId: string
+  // With a list each: the people and whose to-dos to show (null = everyone's,
+  // '' = Shared; a person's list also shows the Shared ones).
+  pp?: PrepPeople
+  who?: string | null
+}) {
   const [todos, setTodos] = useState<TripTodo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const today = localToday()
@@ -121,6 +134,7 @@ export function TripTodos({ tripId }: { tripId: string }) {
       note: input.note?.trim() ?? '',
       due_date: input.due_date ?? null,
       done: false,
+      owner_id: input.owner_id ?? '',
       position: Math.max(0, ...(todosRef.current ?? []).map((t) => t.position)) + 1,
       created_at: now,
       updated_at: now,
@@ -137,7 +151,11 @@ export function TripTodos({ tripId }: { tripId: string }) {
   }
 
   async function handleToggle(todo: TripTodo) {
-    apply((prev) => prev.map((t) => (t.id === todo.id ? { ...t, done: !t.done } : t)))
+    apply((prev) =>
+      prev.map((t) =>
+        t.id === todo.id ? { ...t, done: !t.done, done_by: t.done ? '' : (pp?.me ?? '') } : t,
+      ),
+    )
     const patch: TodoPatch = { done: !todo.done }
     try {
       await writeOrQueue('updateTodo', { tripId, todoId: todo.id, patch }, () =>
@@ -159,6 +177,7 @@ export function TripTodos({ tripId }: { tripId: string }) {
               ...(patch.note !== undefined ? { note: patch.note.trim() } : {}),
               ...(patch.due_date !== undefined ? { due_date: patch.due_date } : {}),
               ...(patch.done !== undefined ? { done: patch.done } : {}),
+              ...(patch.owner_id !== undefined ? { owner_id: patch.owner_id } : {}),
             }
           : t,
       ),
@@ -184,7 +203,14 @@ export function TripTodos({ tripId }: { tripId: string }) {
     }
   }
 
-  const list = useMemo(() => todos ?? [], [todos])
+  const all = useMemo(() => todos ?? [], [todos])
+  const list = useMemo(
+    () =>
+      pp && who !== null
+        ? all.filter((t) => (t.owner_id ?? '') === who || (t.owner_id ?? '') === '')
+        : all,
+    [all, pp, who],
+  )
   const groups = useMemo(() => groupTodos(list, today), [list, today])
   const doneCount = list.filter((t) => t.done).length
   const next = list.find((t) => !t.done && t.due_date && t.due_date >= today)
@@ -214,7 +240,7 @@ export function TripTodos({ tripId }: { tripId: string }) {
         </p>
       )}
 
-      <AddTodoForm onAdd={handleAdd} />
+      <AddTodoForm onAdd={handleAdd} pp={pp} defaultOwner={pp ? (who ?? pp.me) : ''} />
 
       {todos === null ? (
         <p className="trip-packing-empty" aria-busy="true">
@@ -247,6 +273,7 @@ export function TripTodos({ tripId }: { tripId: string }) {
                     key={todo.id}
                     todo={todo}
                     today={today}
+                    pp={pp}
                     onToggle={() => handleToggle(todo)}
                     onEdit={(patch) => handleEdit(todo, patch)}
                     onDelete={() => handleDelete(todo)}
@@ -263,8 +290,19 @@ export function TripTodos({ tripId }: { tripId: string }) {
 
 // --- Add form ---------------------------------------------------------------
 
-function AddTodoForm({ onAdd }: { onAdd: (input: TodoInput) => void | Promise<void> }) {
+function AddTodoForm({
+  onAdd,
+  pp,
+  defaultOwner,
+}: {
+  onAdd: (input: TodoInput) => void | Promise<void>
+  pp?: PrepPeople
+  defaultOwner: string
+}) {
   const [title, setTitle] = useState('')
+  // Who does it: follows the list being looked at until picked here.
+  const [picked, setPicked] = useState<{ base: string; owner: string } | null>(null)
+  const owner = picked && picked.base === defaultOwner ? picked.owner : defaultOwner
   const [due, setDue] = useState('')
   const [note, setNote] = useState('')
 
@@ -272,7 +310,12 @@ function AddTodoForm({ onAdd }: { onAdd: (input: TodoInput) => void | Promise<vo
     e.preventDefault()
     const trimmed = title.trim()
     if (!trimmed) return
-    void onAdd({ title: trimmed, due_date: due || null, note: note.trim() })
+    void onAdd({
+      title: trimmed,
+      due_date: due || null,
+      note: note.trim(),
+      ...(pp ? { owner_id: owner } : {}),
+    })
     setTitle('')
     setNote('')
     // Keep the date so several to-dos for the same deadline can be added in a row.
@@ -308,6 +351,14 @@ function AddTodoForm({ onAdd }: { onAdd: (input: TodoInput) => void | Promise<vo
           onChange={(e) => setNote(e.target.value)}
         />
       </div>
+      {pp && (
+        <ForPicker
+          pp={pp}
+          label="Who does it"
+          value={owner}
+          onChange={(o) => setPicked({ base: defaultOwner, owner: o })}
+        />
+      )}
     </form>
   )
 }
@@ -317,12 +368,14 @@ function AddTodoForm({ onAdd }: { onAdd: (input: TodoInput) => void | Promise<vo
 function TodoRow({
   todo,
   today,
+  pp,
   onToggle,
   onEdit,
   onDelete,
 }: {
   todo: TripTodo
   today: string
+  pp?: PrepPeople
   onToggle: () => void
   onEdit: (patch: TodoPatch) => void
   onDelete: () => void
@@ -332,8 +385,10 @@ function TodoRow({
   const [title, setTitle] = useState(todo.title)
   const [due, setDue] = useState(todo.due_date ?? '')
   const [note, setNote] = useState(todo.note)
+  const [owner, setOwner] = useState(todo.owner_id ?? '')
 
   function startEdit() {
+    setOwner(todo.owner_id ?? '')
     setTitle(todo.title)
     setDue(todo.due_date ?? '')
     setNote(todo.note)
@@ -344,7 +399,12 @@ function TodoRow({
     e.preventDefault()
     const trimmed = title.trim()
     if (!trimmed) return
-    onEdit({ title: trimmed, due_date: due || null, note: note.trim() })
+    onEdit({
+      title: trimmed,
+      due_date: due || null,
+      note: note.trim(),
+      ...(pp && owner !== (todo.owner_id ?? '') ? { owner_id: owner } : {}),
+    })
     setEditing(false)
   }
 
@@ -400,6 +460,7 @@ function TodoRow({
               onChange={(e) => setNote(e.target.value)}
             />
           </label>
+          {pp && <ForPicker pp={pp} label="Who does it" value={owner} onChange={setOwner} />}
           <div className="packing-edit-actions">
             <Button type="submit" size="sm" disabled={!title.trim()}>
               Save
@@ -437,6 +498,16 @@ function TodoRow({
           {todo.note && <span className="packing-item-note">{todo.note}</span>}
         </span>
       </label>
+      {pp && (
+        <span
+          className="prep-who"
+          title={
+            (todo.owner_id ?? '') === '' ? 'Shared' : `For ${pp.person(todo.owner_id ?? '').name}`
+          }
+        >
+          <JournalMark person={pp.person(todo.owner_id ?? '')} />
+        </span>
+      )}
       <div className="packing-item-actions">
         <button
           type="button"

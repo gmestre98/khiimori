@@ -41,7 +41,7 @@ func (s *fakeStore) CreateTodo(_ context.Context, in CreateTodo) (Todo, error) {
 	}
 	now := time.Now()
 	t := Todo{
-		ID: idOr(in.ID, s.nextID("todo")), TripID: in.TripID, Title: in.Title, Note: in.Note,
+		ID: idOr(in.ID, s.nextID("todo")), TripID: in.TripID, OwnerID: in.OwnerID, Title: in.Title, Note: in.Note,
 		DueDate: in.DueDate, Position: maxPos + 1, CreatedAt: now, UpdatedAt: now,
 	}
 	s.todos = append(s.todos, t)
@@ -64,6 +64,13 @@ func (s *fakeStore) UpdateTodo(_ context.Context, tripID, todoID string, in Upda
 			}
 			if in.Done != nil {
 				t.Done = *in.Done
+				t.DoneBy = ""
+				if t.Done {
+					t.DoneBy = in.Actor
+				}
+			}
+			if in.Owner != nil {
+				t.OwnerID = *in.Owner
 			}
 			t.UpdatedAt = time.Now()
 			s.todos[i] = t
