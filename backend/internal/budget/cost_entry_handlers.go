@@ -17,6 +17,10 @@ type costEntryRequest struct {
 	Note       string  `json:"note"`
 	DayID      string  `json:"day_id,omitempty"`
 	PlanItemID string  `json:"plan_item_id,omitempty"`
+	// Who paid it and whom it was for ("" = split equally), with money kept
+	// each. Omitted = unchanged.
+	PaidBy  *string `json:"paid_by,omitempty"`
+	ForUser *string `json:"for_user,omitempty"`
 }
 
 // costEntryResponse is the wire shape returned after a successful operation.
@@ -111,6 +115,10 @@ func (m *Module) handleCreateCostEntry(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "internal_error", "internal error"))
 		return
 	}
+	if err := m.setExpenseOwner(r.Context(), tripID, entry.ID, req.PaidBy, req.ForUser); err != nil {
+		m.ownerError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusCreated, entryToResponse(entry))
 }
 
@@ -154,6 +162,10 @@ func (m *Module) handleUpdateCostEntry(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		platformlog.FromContext(r.Context()).Error("budget: update cost entry", "err", err.Error())
 		httpx.WriteError(w, r, httpx.NewAPIError(http.StatusInternalServerError, "internal_error", "internal error"))
+		return
+	}
+	if err := m.setExpenseOwner(r.Context(), tripID, entry.ID, req.PaidBy, req.ForUser); err != nil {
+		m.ownerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, entryToResponse(entry))

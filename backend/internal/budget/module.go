@@ -15,6 +15,8 @@ type Module struct {
 	authz       Authorizer
 	requireAuth httpx.Middleware
 	costReader  TripCostReader
+	// money: who paid what, paying back, and Together / Each person.
+	money moneyStore
 }
 
 // New constructs the budget module wired to the database pool, auth middleware,
@@ -27,6 +29,7 @@ func New(pool *pgxpool.Pool, requireAuth httpx.Middleware, authz Authorizer, cos
 		authz:       authz,
 		requireAuth: requireAuth,
 		costReader:  costReader,
+		money:       &pgxMoneyStore{pool: pool},
 	}
 }
 
@@ -61,6 +64,16 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 		m.requireAuth(http.HandlerFunc(m.handleDeletePackage)))
 
 	// Roll-up: GET /trips/{tripID}/budget/rollup
+	// Money Together or Each person: settings, who paid what, paying back.
+	mux.Handle("GET /trips/{tripID}/money", m.requireAuth(http.HandlerFunc(m.handleGetMoney)))
+	mux.Handle("GET /trips/{tripID}/money/settings", m.requireAuth(http.HandlerFunc(m.handleGetMoneySettings)))
+	mux.Handle("PUT /trips/{tripID}/money/settings", m.requireAuth(http.HandlerFunc(m.handleSetMoneyMode)))
+	mux.Handle("PUT /trips/{tripID}/money/privacy", m.requireAuth(http.HandlerFunc(m.handleSetMoneyPrivacy)))
+	mux.Handle("PUT /trips/{tripID}/money/owners", m.requireAuth(http.HandlerFunc(m.handleSetOwner)))
+	mux.Handle("POST /trips/{tripID}/money/settlements", m.requireAuth(http.HandlerFunc(m.handleAddSettlement)))
+	mux.Handle("DELETE /trips/{tripID}/money/settlements/{settlementID}",
+		m.requireAuth(http.HandlerFunc(m.handleDeleteSettlement)))
+
 	mux.Handle("GET /trips/{tripID}/budget/rollup",
 		m.requireAuth(http.HandlerFunc(m.handleGetRollup)))
 }
