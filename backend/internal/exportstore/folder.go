@@ -35,7 +35,7 @@ type FolderCache interface {
 //     deleted the folder) is recreated.
 func ResolveFolder(ctx context.Context, mgr FolderManager, cache FolderCache, ts oauth2.TokenSource, userID, suppliedFolderID string) (folderID, folderURL string, err error) {
 	if suppliedFolderID != "" {
-		return suppliedFolderID, driveFolderURL(suppliedFolderID), nil
+		return suppliedFolderID, FolderURL(suppliedFolderID), nil
 	}
 
 	cached, err := cache.FolderID(ctx, userID)
@@ -48,7 +48,7 @@ func ResolveFolder(ctx context.Context, mgr FolderManager, cache FolderCache, ts
 			return "", "", err
 		}
 		if exists {
-			return cached, driveFolderURL(cached), nil
+			return cached, FolderURL(cached), nil
 		}
 		// Cached folder was deleted/trashed — fall through and recreate.
 	}
@@ -60,10 +60,10 @@ func ResolveFolder(ctx context.Context, mgr FolderManager, cache FolderCache, ts
 	if err := cache.SetFolderID(ctx, userID, id); err != nil {
 		return "", "", err
 	}
-	return id, driveFolderURL(id), nil
+	return id, FolderURL(id), nil
 }
 
-// driveFolderURL is the browser URL for a Drive folder.
-func driveFolderURL(id string) string {
+// FolderURL is the browser URL for a Drive folder.
+func FolderURL(id string) string {
 	return "https://drive.google.com/drive/folders/" + id
 }

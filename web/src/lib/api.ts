@@ -243,6 +243,62 @@ export class DriveActionRequiredError extends Error {
   }
 }
 
+// An export with many photos outlasts a single request, so the API answers 202
+// while it is still running and the client asks again. Each answer is normally a
+// long poll (the API holds it for up to ~40s); one that comes back sooner is
+// followed by a pause, so nothing in between can turn this into a tight loop.
+const EXPORT_GIVE_UP_MS = 6 * 60_000
+const EXPORT_PAUSE_MS = 2_000
+const EXPORT_MAX_FAILED_POLLS = 5
+
+// requestExport starts an export and waits for it to end, returning the final
+// response. While polling, a dropped connection (a phone that locked its screen,
+// say) or a gateway error is retried a few times: the export carries on without
+// us. It gives up only on an answer that the export is still running, so a phone
+// that slept past the limit still asks once more and gets its document.
+async function requestExport(path: string, opts: ExportOptions): Promise<Response> {
+  const giveUpAt = Date.now() + EXPORT_GIVE_UP_MS
+  const started = await apiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(opts),
+  })
+  if (started.status !== 202) return started
+
+  const { since } = (await started.json()) as { since: string }
+  const pollPath = `${path}?since=${encodeURIComponent(since)}`
+  let failedPolls = 0
+  for (;;) {
+    const askedAt = Date.now()
+    try {
+      const res = await apiFetch(pollPath)
+      if (res.status === 202) {
+        if (askedAt >= giveUpAt) throw new ExportTimeoutError()
+        failedPolls = 0
+      } else if (res.status === 503 || res.status === 504) {
+        // These come from the hosting layer; the API reports its own failures
+        // with other statuses.
+        if (++failedPolls >= EXPORT_MAX_FAILED_POLLS) return res
+      } else {
+        return res
+      }
+    } catch (err) {
+      if (err instanceof ExportTimeoutError) throw err
+      if (++failedPolls >= EXPORT_MAX_FAILED_POLLS) throw err
+    }
+    if (Date.now() - askedAt < EXPORT_PAUSE_MS) {
+      await new Promise((resolve) => setTimeout(resolve, EXPORT_PAUSE_MS))
+    }
+  }
+}
+
+class ExportTimeoutError extends Error {
+  constructor() {
+    super('export timed out')
+    this.name = 'ExportTimeoutError'
+  }
+}
+
 // exportTripToGoogleDoc exports a trip to a Google Doc in the user's Drive
 // (POST /trips/:id/export/google-doc). A 401 throws UnauthorizedError; a 409
 // throws DriveActionRequiredError (connect/reconnect); any other non-2xx throws
@@ -251,11 +307,7 @@ export async function exportTripToGoogleDoc(
   tripId: string,
   opts: ExportOptions = {},
 ): Promise<ExportResult> {
-  const res = await apiFetch(`/trips/${tripId}/export/google-doc`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(opts),
-  })
+  const res = await requestExport(`/trips/${tripId}/export/google-doc`, opts)
   if (res.status === 401) {
     throw new UnauthorizedError()
   }
@@ -283,11 +335,7 @@ export class NoTripsError extends Error {
 // per-trip section the Docs outline pane lists. Same error contract as the
 // single-trip export, plus a 422 → NoTripsError when there are no trips.
 export async function exportAllTripsToGoogleDoc(opts: ExportOptions = {}): Promise<ExportResult> {
-  const res = await apiFetch('/export/all/google-doc', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(opts),
-  })
+  const res = await requestExport('/export/all/google-doc', opts)
   if (res.status === 401) {
     throw new UnauthorizedError()
   }

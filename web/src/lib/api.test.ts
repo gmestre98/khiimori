@@ -11,6 +11,8 @@ import {
   fetchDayRoute,
   geocodeLocation,
   fetchAutocomplete,
+  exportTripToGoogleDoc,
+  DriveActionRequiredError,
   UnauthorizedError,
 } from './api'
 
@@ -284,5 +286,97 @@ describe('fetchAutocomplete', () => {
   it('throws UnauthorizedError on 401', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }))
     await expect(fetchAutocomplete('lou')).rejects.toBeInstanceOf(UnauthorizedError)
+  })
+})
+
+describe('exportTripToGoogleDoc', () => {
+  const result = { doc_url: 'd', folder_url: 'f', exported_at: 'x' }
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  const running = () => json(202, { status: 'running', since: '2026-01-01T00:00:00.5Z' })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps asking while the export is still running', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockResolvedValueOnce(running())
+      .mockResolvedValueOnce(json(200, result))
+
+    const done = expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    await vi.runAllTimersAsync()
+    await done
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+    expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST')
+    // Polls never start another export.
+    expect(fetchSpy.mock.calls[1][1]?.method).toBeUndefined()
+    expect(String(fetchSpy.mock.calls[1][0])).toContain(
+      '/trips/t1/export/google-doc?since=2026-01-01T00%3A00%3A00.5Z',
+    )
+  })
+
+  it('survives a dropped connection and a gateway timeout while waiting', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(new Response('', { status: 504 }))
+      .mockResolvedValueOnce(json(200, result))
+
+    const done = expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    await vi.runAllTimersAsync()
+    await done
+  })
+
+  it('gives up after repeated connection failures', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockRejectedValue(new TypeError('network'))
+
+    const done = expect(exportTripToGoogleDoc('t1')).rejects.toThrow('network')
+    await vi.runAllTimersAsync()
+    await done
+    expect(fetchSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('pauses between answers that come back at once, and gives up in the end', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => running())
+
+    const done = expect(exportTripToGoogleDoc('t1')).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(10_000)
+    // The POST, the first poll, then one poll every 2 seconds.
+    expect(fetchSpy).toHaveBeenCalledTimes(7)
+    await vi.runAllTimersAsync()
+    await done
+  })
+
+  it('asks once more after the phone slept past the limit', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 60 * 60_000)
+        throw new TypeError('network')
+      })
+      .mockResolvedValueOnce(json(200, result))
+
+    const done = expect(exportTripToGoogleDoc('t1')).resolves.toEqual(result)
+    await vi.runAllTimersAsync()
+    await done
+  })
+
+  it('reports a failure that surfaces while waiting', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(running())
+      .mockResolvedValueOnce(json(409, { error: { code: 'drive_reconnect_required' } }))
+
+    await expect(exportTripToGoogleDoc('t1')).rejects.toBeInstanceOf(DriveActionRequiredError)
   })
 })

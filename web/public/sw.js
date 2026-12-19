@@ -148,6 +148,10 @@ function isCacheableRead(request, url) {
   const p = url.pathname
   if (p.endsWith('/trips')) return true
   if (p.endsWith('/me') || p.endsWith('/invitations')) return true
+  // The status of a running Google Docs export: only ever true right now. Served
+  // from the cache it would read "still running" forever and hide that the
+  // connection dropped.
+  if (p.endsWith('/export/google-doc')) return false
   return p.includes('/trips/')
 }
 

@@ -146,9 +146,12 @@ describe('Prep with a list each', () => {
     await user.type(within(form).getByLabelText('Item'), 'Tea for the host')
     await user.click(within(form).getByRole('radio', { name: /Maria/ }))
     await user.click(within(form).getByRole('button', { name: 'Add' }))
-    expect(api.createPackingItem).toHaveBeenCalledWith(
-      'trip-1',
-      expect.objectContaining({ label: 'Tea for the host', owner_id: 'maria' }),
+    // The save first looks at the offline queue, so it isn't instant.
+    await waitFor(() =>
+      expect(api.createPackingItem).toHaveBeenCalledWith(
+        'trip-1',
+        expect.objectContaining({ label: 'Tea for the host', owner_id: 'maria' }),
+      ),
     )
   })
 
