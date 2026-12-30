@@ -7,9 +7,12 @@
  *
  * Caching strategy
  * ----------------
- *   • App shell (navigations): NETWORK-FIRST, falling back to a cached
- *     `index.html`. Online users always get the freshest HTML; offline users
- *     get the SPA shell so the app boots and React Router takes over.
+ *   • App shell (navigations): NETWORK-FIRST FOR SHELL_WAIT_MS, then the saved
+ *     `index.html`. On a good connection you get the freshest version; offline
+ *     or on a weak connection the saved one opens instead of a blank screen,
+ *     while the new version finishes downloading for the next open. A version
+ *     is only saved together with every script and stylesheet it needs, so a
+ *     saved shell always opens without the network.
  *   • Hashed build assets (`/assets/*`): CACHE-FIRST. Vite fingerprints these
  *     filenames, so a cached entry is immutable — serving it offline is safe
  *     and instant. New deploys ship new filenames, which get cached on first
@@ -106,12 +109,19 @@ const MAX_TILE_ENTRIES = 2500
 // TILE_HOST_RE matches OSM tile requests (any a/b/c subdomain or the bare host).
 const TILE_HOST_RE = /(^|\.)tile\.openstreetmap\.org$/
 
-// The minimal shell precached on install. Hashed JS/CSS are intentionally NOT
-// listed (their names are unknown at author time) — they are runtime-cached on
-// first load instead. The SPA fallback document is `/index.html`.
+// SHELL_WAIT_MS is how long opening the app waits for the network before it
+// opens the saved version instead.
+const SHELL_WAIT_MS = 2000
+
+// The SPA document, saved with all its scripts and styles (see saveShell).
+const SHELL_DOC = '/index.html'
+
+// SHELL_FILES (in the shell cache) records which hashed files the saved version
+// uses, and the one before it (a tab may still be running that one).
+const SHELL_FILES = '/__shell-files'
+
+// Static files precached on install, next to the document and its hashed files.
 const SHELL_URLS = [
-  '/',
-  '/index.html',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/pwa-192x192.png',
@@ -158,7 +168,14 @@ function isCacheableRead(request, url) {
 // install: precache the shell. waitUntil keeps the worker alive until done.
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)),
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(SHELL_URLS))
+      .then(() => fetch(SHELL_DOC))
+      .then((response) => {
+        if (!response.ok) throw new Error(`shell: HTTP ${response.status}`)
+        return saveShell(response)
+      }),
     // Note: we do NOT skipWaiting() here — S5 owns the update-activation policy
     // so an in-flight session isn't swapped out from under the user.
   )
@@ -220,10 +237,10 @@ self.addEventListener('message', (event) => {
 async function cacheFirst(request) {
   const cache = await caches.open(CACHE_NAME)
   const cached = await cache.match(request)
-  if (cached) return cached
+  if (cached && !isMissingAsset(request.url, cached)) return cached
   const response = await fetch(request)
   // Only cache successful, basic (same-origin) responses.
-  if (response.ok && response.type === 'basic') {
+  if (response.ok && response.type === 'basic' && !isMissingAsset(request.url, response)) {
     cache.put(request, response.clone())
   }
   return response
@@ -331,20 +348,107 @@ async function photoFromCache(request, url) {
   return fetch(request)
 }
 
-// networkFirstShell: try the network (fresh shell), fall back to the cached
-// `index.html` when offline so the SPA still boots.
-async function networkFirstShell(request) {
+// isHtml reports whether a response is a web page.
+function isHtml(response) {
+  return (response.headers.get('Content-Type') || '').includes('text/html')
+}
+
+// isMissingAsset spots a hashed file that no longer exists on the server:
+// Hosting answers any unknown path with the app's page, status 200. Saving that
+// under a script's name would break the script for good.
+function isMissingAsset(url, response) {
+  return new URL(url, self.location.origin).pathname.startsWith('/assets/') && isHtml(response)
+}
+
+// assetsIn lists the hashed scripts and styles a page or script refers to.
+// Built scripts name the others as "assets/X-hash.js" or "./X-hash.js".
+function assetsIn(text) {
+  const found = text.matchAll(/(?:assets\/|\.\/)([\w.-]+-[\w-]{8}\.(?:js|css))/g)
+  return [...new Set([...found].map((m) => `/assets/${m[1]}`))]
+}
+
+// saveShell saves a version of the app for later opens: first every script and
+// stylesheet it can load (following the references from file to file), and only
+// then the page itself. Throws when a file can't be downloaded, leaving the
+// previously saved version in place, whole.
+async function saveShell(response) {
   const cache = await caches.open(CACHE_NAME)
-  try {
-    const response = await fetch(request)
-    // Keep the cached shell fresh for the next offline boot.
-    if (response.ok) cache.put('/index.html', response.clone())
-    return response
-  } catch (err) {
-    const cached = (await cache.match('/index.html')) || (await cache.match('/'))
-    if (cached) return cached
-    throw err
+  const html = await response.clone().text()
+  const files = assetsIn(html)
+  const seen = new Set(files)
+  // `files` grows while each batch is read.
+  for (let done = 0; done < files.length; ) {
+    const batch = files.slice(done)
+    done = files.length
+    await Promise.all(
+      batch.map(async (file) => {
+        let asset = await cache.match(file)
+        if (!asset || isMissingAsset(file, asset)) {
+          asset = await fetch(file)
+          // A name that isn't really a file on the server: nothing to save.
+          if (asset.status === 404 || isMissingAsset(file, asset)) return
+          if (!asset.ok) throw new Error(`shell: HTTP ${asset.status} for ${file}`)
+          await cache.put(file, asset.clone())
+        }
+        if (!file.endsWith('.js')) return
+        for (const ref of assetsIn(await asset.text())) {
+          if (seen.has(ref)) continue
+          seen.add(ref)
+          files.push(ref)
+        }
+      }),
+    )
   }
+  files.sort()
+  const saved = await cache.match(SHELL_FILES)
+  const before = saved ? await saved.json() : null
+  const sameVersion = before && before.current.join() === files.join()
+  await cache.put(SHELL_DOC, response.clone())
+  if (sameVersion) return
+  await cache.put(
+    SHELL_FILES,
+    new Response(JSON.stringify({ current: files, previous: before ? before.current : [] })),
+  )
+  // Drop scripts and styles of older versions. Without a record of what came
+  // before (first save), keep everything.
+  if (!before) return
+  const keep = new Set([...files, ...before.current])
+  for (const req of await cache.keys()) {
+    const path = new URL(req.url, self.location.origin).pathname
+    if (/^\/assets\/.*\.(js|css)$/.test(path) && !keep.has(path)) await cache.delete(req)
+  }
+}
+
+// freshShell downloads the page completely (headers alone don't mean a weak
+// connection will deliver the rest) and, when it is a new version, everything
+// it needs. Rejects when any of that can't be downloaded.
+async function freshShell(request, cached) {
+  const response = await fetch(request)
+  const text = await response.clone().text()
+  if (!response.ok || !isHtml(response)) return response
+  if (cached && (await cached.text()) === text) return response
+  try {
+    await saveShell(response)
+  } catch (err) {
+    // A full phone can't save it, but must still get the new version.
+    if (err.name !== 'QuotaExceededError') throw err
+  }
+  return response
+}
+
+// openShell answers a navigation: the fresh app if it is ready within
+// SHELL_WAIT_MS, else the saved one. The download carries on in the background
+// either way, so the next open has the new version. With nothing saved yet
+// there is no choice but to wait for the network.
+async function openShell(event) {
+  const { request } = event
+  const cache = await caches.open(CACHE_NAME)
+  const cached = await cache.match(SHELL_DOC)
+  if (!cached) return fetch(request)
+  const fresh = freshShell(request, cached.clone()).catch(() => null)
+  event.waitUntil(fresh)
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), SHELL_WAIT_MS))
+  return (await Promise.race([fresh, timeout])) || cached
 }
 
 // networkFirstData: serve fresh current-trip data when online (and cache it for
@@ -413,9 +517,9 @@ self.addEventListener('fetch', (event) => {
   // Other cross-origin (fonts, etc.) → network.
   if (url.origin !== self.location.origin) return
 
-  // Navigations → app shell (network-first).
+  // Navigations → app shell (network, or the saved one when that is slow).
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirstShell(request))
+    event.respondWith(openShell(event))
     return
   }
 
