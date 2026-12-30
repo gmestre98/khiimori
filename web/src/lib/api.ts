@@ -1409,7 +1409,9 @@ export async function fetchJournalEntry(
 }
 
 // upsertJournalEntry idempotently creates or updates the day's journal entry.
-// Returns the saved entry. Throws UnauthorizedError on 401.
+// Returns the saved entry. Throws UnauthorizedError on 401. The request is
+// dropped after 15 s (when callers give up waiting and keep the text for
+// later), so it can't still arrive after a newer text.
 export async function upsertJournalEntry(
   tripId: string,
   dayId: string,
@@ -1418,14 +1420,21 @@ export async function upsertJournalEntry(
   const body = {
     body: { text: input.body ?? '' },
   }
-  const res = await apiFetch(`/trips/${tripId}/days/${dayId}/journal`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  if (res.status === 401) throw new UnauthorizedError()
-  if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
-  return parseJournalEntry((await res.json()) as RawJournalEntry)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const res = await apiFetch(`/trips/${tripId}/days/${dayId}/journal`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+    if (res.status === 401) throw new UnauthorizedError()
+    if (!res.ok) throw new Error(`API returned HTTP ${res.status}`)
+    return parseJournalEntry((await res.json()) as RawJournalEntry)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // --- Journal: Together or Each person ----------------------------------------

@@ -1024,7 +1024,9 @@ export function DayView({ variant = 'plan' }: { variant?: DayVariant } = {}) {
     }
   }, [tripId, date])
 
-  const liveDay = day ? { ...day, plan_items: planItems } : null
+  // Only the day in the address: while the next one loads, the previous day must
+  // not stay on screen under the new date (anything written would go to it).
+  const liveDay = day && day.date === date ? { ...day, plan_items: planItems } : null
 
   // Persist every optimistic mutation to the on-device cache so an offline
   // reload keeps showing it (and the trip's Days list re-syncs from it).

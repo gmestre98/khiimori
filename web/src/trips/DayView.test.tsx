@@ -1934,3 +1934,18 @@ describe('DayView', () => {
     })
   })
 })
+
+describe('moving between days', () => {
+  it('does not leave the previous day’s journal open under the next date', async () => {
+    vi.mocked(api.fetchDay).mockImplementation(async (_t, date) => {
+      if (date === '2026-06-01') return makeDay()
+      return new Promise<Day>(() => {}) // the next day is slow to load
+    })
+    renderDayJournal('2026-06-01')
+    await screen.findByLabelText('Journal entry')
+    fireEvent.click(screen.getByRole('link', { name: /^Next day/ }))
+    await screen.findByText('Loading day…')
+    // Anything written here would have gone to the day before.
+    expect(screen.queryByLabelText('Journal entry')).not.toBeInTheDocument()
+  })
+})

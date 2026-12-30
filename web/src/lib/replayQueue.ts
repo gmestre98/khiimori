@@ -17,7 +17,9 @@
 
 import * as api from './api'
 import { rememberPhoto } from './photoCache'
-import { mergeBodies } from '../journal/journalQueue'
+import { mergeBodies, queuedJournal } from '../journal/journalQueue'
+import { cacheKeys } from './cacheKeys'
+import { writeCache } from './resourceCache'
 import { getAll, remove, type QueuedMutation } from './mutationQueue'
 import { resolveConflicts } from './conflictResolution'
 import { UPLOAD_TIMEOUT_MS, withTimeout, WRITE_TIMEOUT_MS } from './offlineWrite'
@@ -313,7 +315,9 @@ async function dispatch(m: QueuedMutation): Promise<void> {
           if (!(err instanceof api.JournalEntryNotFoundError)) throw err
         }
       }
-      await api.upsertJournalEntry(tripId, dayId, { ...input, body })
+      const saved = await api.upsertJournalEntry(tripId, dayId, { ...input, body })
+      // The day may not be open: its copy on the phone must follow too.
+      if (saved) await writeCache(cacheKeys.journal(tripId, dayId), saved)
       return
     }
     case 'uploadPhoto': {
@@ -419,7 +423,15 @@ async function replayOnce(): Promise<ReplayResult[]> {
 
   const results: ReplayResult[] = []
 
-  for (const m of toDispatch) {
+  for (let m of toDispatch) {
+    // Diary text may have been rewritten since this replay started (photos take
+    // a while): send what is waiting now, never the older text.
+    if (m.kind === 'upsertJournalEntry') {
+      const { tripId, dayId } = m.payload as UpsertJournalEntryPayload
+      const now = await queuedJournal(tripId, dayId)
+      if (!now) continue
+      m = now
+    }
     let outcome: ReplayOutcome
     let error: unknown
     try {

@@ -46,6 +46,7 @@ import { cacheKeys } from './cacheKeys'
 import { getAll } from './mutationQueue'
 import { writeCache } from './resourceCache'
 import { prunePhotos, setKeptTrips, warmPhotos } from './photoCache'
+import { keepNewest } from '../journal/journalQueue'
 import { collectLocations } from '../trips/locatedItems'
 import { warmDayRoute } from './dayRouteCache'
 import { warmRegionPlaces } from './regionPlaces'
@@ -130,7 +131,7 @@ async function prewarmDay(
     try {
       const entry = await fetchJournalEntry(trip.id, day.id, signal)
       hasEntry = true
-      void writeCache(cacheKeys.journal(trip.id, day.id), entry)
+      await keepNewest(trip.id, day.id, entry)
     } catch {
       // no entry for this day (or unreachable) — nothing to keep
     }
