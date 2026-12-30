@@ -42,15 +42,15 @@ Registration is in [`src/lib/registerSW.ts`](src/lib/registerSW.ts), called from
 
 **Caching strategy** (`sw.js`):
 
-| Request                            | Strategy                                     | Why                                                      |
-| ---------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| Navigations (HTML)                 | network-first → cached `index.html` fallback | fresh shell online; SPA still boots offline              |
-| Hashed build assets (`/assets/*`)  | cache-first                                  | Vite fingerprints names, so cached entries are immutable |
-| Other same-origin static (icons …) | cache-first                                  | installed shell renders offline                          |
-| Current-trip API reads (S3)        | network-first → data cache fallback          | current trip is viewable offline, reconciles online      |
-| Other cross-origin (tiles, fonts)  | not handled (network)                        | this worker owns only the shell + current trip           |
+| Request                            | Strategy                             | Why                                                      |
+| ---------------------------------- | ------------------------------------ | -------------------------------------------------------- |
+| Navigations (HTML)                 | network for 2 s → saved `index.html` | fresh shell online; opens fast on a weak or no network   |
+| Hashed build assets (`/assets/*`)  | cache-first                          | Vite fingerprints names, so cached entries are immutable |
+| Other same-origin static (icons …) | cache-first                          | installed shell renders offline                          |
+| Current-trip API reads (S3)        | network-first → data cache fallback  | current trip is viewable offline, reconciles online      |
+| Other cross-origin (tiles, fonts)  | not handled (network)                | this worker owns only the shell + current trip           |
 
-The shell is precached on `install`; old version caches are cleared on `activate`. The cache version
+The shell is precached on `install`, always together with every script and style it needs; old version caches are cleared on `activate`. The cache version
 (`CACHE_VERSION` in `sw.js`) is bumped to invalidate.
 
 **Offline current-trip viewing (S3).** When a trip screen is open, the app posts its trip id to the

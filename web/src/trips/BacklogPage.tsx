@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   PlanItemValidationError,
@@ -12,6 +12,8 @@ import {
   updatePlanItem,
   type PlanItem,
 } from '../lib/api'
+import { cacheKeys } from '../lib/cacheKeys'
+import { readCache, writeCache } from '../lib/resourceCache'
 import { enqueue } from '../lib/mutationQueue'
 import { useIsOnline } from '../lib/useIsOnline'
 import { splitAmount } from './splitAmount'
@@ -377,36 +379,78 @@ export function BacklogPage() {
   const [items, setItems] = useState<PlanItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // loadedRef: a list (the phone's or the server's) has landed. changedRef: the
+  // user changed it since, so a slow load that started before the change can't
+  // undo it on screen.
+  const loadedRef = useRef(false)
+  const changedRef = useRef(false)
+  const markChanged = () => {
+    if (loadedRef.current) changedRef.current = true
+  }
+
+  // The phone's copy shows at once; the server's list replaces it when it lands.
   useEffect(() => {
     if (!tripId) return
     const controller = new AbortController()
-
-    fetchBacklog(tripId, controller.signal)
-      .then((data) => setItems(data))
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        if (err instanceof UnauthorizedError) return
-        setError('Could not load backlog.')
-      })
-
-    return () => controller.abort()
+    let done = false
+    loadedRef.current = false
+    changedRef.current = false
+    // The first list to land keeps an idea added while it was still loading.
+    const land = (list: PlanItem[]) => {
+      const first = !loadedRef.current
+      loadedRef.current = true
+      setItems((prev) =>
+        first && prev ? [...list, ...prev.filter((p) => !list.some((i) => i.id === p.id))] : list,
+      )
+    }
+    const key = cacheKeys.backlog(tripId)
+    void readCache<PlanItem[]>(key).then((cached) => {
+      if (done) return
+      if (cached) land(cached.data)
+      return fetchBacklog(tripId, controller.signal).then(
+        (data) => {
+          if (done || changedRef.current) return
+          land(data)
+          void writeCache(key, data)
+        },
+        (err: unknown) => {
+          if (done || cached) return
+          if (err instanceof DOMException && err.name === 'AbortError') return
+          if (err instanceof UnauthorizedError) return
+          setError('Could not load backlog.')
+        },
+      )
+    })
+    return () => {
+      done = true
+      controller.abort()
+    }
   }, [tripId])
+
+  // Keep the phone's copy in step with the user's own changes.
+  useEffect(() => {
+    if (tripId && items && changedRef.current) void writeCache(cacheKeys.backlog(tripId), items)
+  }, [tripId, items])
 
   const loading = items === null && error === null
 
   function handleAdded(item: PlanItem) {
+    markChanged()
     setItems((prev) => (prev ? [...prev, item] : [item]))
   }
 
   function handleUpdated(updated: PlanItem) {
+    markChanged()
     setItems((prev) => (prev ? prev.map((i) => (i.id === updated.id ? updated : i)) : prev))
   }
 
   function handlePromoted(itemId: string) {
+    markChanged()
     setItems((prev) => (prev ? prev.filter((i) => i.id !== itemId) : prev))
   }
 
   function handleDeleted(itemId: string) {
+    markChanged()
     setItems((prev) => (prev ? prev.filter((i) => i.id !== itemId) : prev))
   }
 

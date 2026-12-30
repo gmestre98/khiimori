@@ -35,6 +35,9 @@ function makePlanItem(overrides?: Partial<PlanItem>): PlanItem {
   }
 }
 
+import { cacheKeys } from '../lib/cacheKeys'
+import { clearCache, writeCache } from '../lib/resourceCache'
+
 vi.mock('../lib/api', async (importOriginal) => {
   const orig = await importOriginal<typeof api>()
   return {
@@ -65,6 +68,7 @@ function renderBacklogPage(tripId = 'trip-1') {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  return clearCache()
 })
 
 describe('BacklogPage', () => {
@@ -79,6 +83,14 @@ describe('BacklogPage', () => {
     vi.mocked(api.fetchBacklog).mockResolvedValue([item])
     renderBacklogPage()
     await waitFor(() => expect(screen.getByText('See the Eiffel Tower')).toBeInTheDocument())
+  })
+
+  it('shows the ideas kept on the phone while the connection is slow', async () => {
+    await writeCache(cacheKeys.backlog('trip-1'), [makePlanItem()])
+    vi.mocked(api.fetchBacklog).mockReturnValue(new Promise(() => {}))
+    renderBacklogPage()
+    expect(await screen.findByText('See the Eiffel Tower')).toBeInTheDocument()
+    expect(screen.queryByText('Loading ideas…')).not.toBeInTheDocument()
   })
 
   it('shows empty message when backlog is empty', async () => {

@@ -11,6 +11,7 @@ import {
 import { withPendingPlanChanges } from './pendingPlan'
 import { loadDayWaypoints } from '../lib/dayRouteCache'
 import { cacheKeys } from '../lib/cacheKeys'
+import { freshOrSaved } from '../lib/freshOrSaved'
 import { readCache } from '../lib/resourceCache'
 import { euroWhole, localToday } from '../lib/format'
 import { countryColor, NO_COUNTRY_COLOR } from '../design/countries'
@@ -44,11 +45,14 @@ interface DayEntry {
   status: 'no-places' | 'ok' | 'unplaceable' | 'error'
 }
 
-// dayOrSaved fetches a day, or — without a connection — uses the copy kept on
-// the phone. Aborts and sign-outs pass through; so does a failure with no copy.
+// dayOrSaved fetches a day, or — without a connection, or when it is too slow —
+// uses the copy kept on the phone. Aborts and sign-outs pass through; so does a failure with no copy.
 async function dayOrSaved(tripId: string, date: string, signal: AbortSignal): Promise<Day> {
   try {
-    return await fetchDay(tripId, date, signal)
+    return await freshOrSaved(
+      fetchDay(tripId, date, signal),
+      async () => (await readCache<Day>(cacheKeys.day(tripId, date)))?.data,
+    )
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     if (err instanceof UnauthorizedError) throw err

@@ -15,6 +15,7 @@
 
 import { fetchDayRoute, UnauthorizedError, type LatLng } from './api'
 import { cacheKeys } from './cacheKeys'
+import { freshOrSaved } from './freshOrSaved'
 import { readCachedGeocode, warmGeocodeFromWaypoints } from './geocodeCache'
 import { readCache, writeCache } from './resourceCache'
 
@@ -35,7 +36,8 @@ function sameLocations(a: string[], b: string[]): boolean {
 // loadDayRoute returns the day's geocoded waypoints, network-first with an
 // offline fallback to the last-known cached waypoints for the same stops.
 //
-// Online: fetch fresh, persist, return. Offline (or any fetch failure): fall
+// Online: fetch fresh, persist, return. Offline (or any fetch failure, or a
+// connection too slow to answer soon — see freshOrSaved): fall
 // back to the cached waypoints when they were geocoded from the same locations,
 // otherwise rethrow so the caller shows its normal "couldn't load" state.
 export async function loadDayRoute(
@@ -45,7 +47,7 @@ export async function loadDayRoute(
   signal?: AbortSignal,
 ): Promise<(LatLng | null)[]> {
   const key = cacheKeys.dayRoute(tripId, date)
-  try {
+  const fetchFresh = async () => {
     const { waypoints } = await fetchDayRoute(locations, signal)
     void writeCache(key, { locations, waypoints } satisfies CachedDayRoute)
     // Fold the per-stop coords into the geocode cache so the same places
@@ -53,12 +55,19 @@ export async function loadDayRoute(
     // already paid for the batched geocode here.
     void warmGeocodeFromWaypoints(locations, waypoints)
     return waypoints
+  }
+  const readSaved = async () => {
+    const cached = await readCache<CachedDayRoute>(key)
+    return cached && sameLocations(cached.data.locations, locations)
+      ? cached.data.waypoints
+      : undefined
+  }
+  try {
+    return await freshOrSaved(fetchFresh(), readSaved)
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
-    const cached = await readCache<CachedDayRoute>(key)
-    if (cached && sameLocations(cached.data.locations, locations)) {
-      return cached.data.waypoints
-    }
+    const saved = await readSaved()
+    if (saved) return saved
     throw err
   }
 }
