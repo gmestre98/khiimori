@@ -44,7 +44,7 @@ Registration is in [`src/lib/registerSW.ts`](src/lib/registerSW.ts), called from
 
 | Request                            | Strategy                             | Why                                                      |
 | ---------------------------------- | ------------------------------------ | -------------------------------------------------------- |
-| Navigations (HTML)                 | network for 2 s → saved `index.html` | fresh shell online; opens fast on a weak or no network   |
+| Navigations (HTML)                 | network for 5 s → saved `index.html` | fresh shell online; opens fast on a weak or no network   |
 | Hashed build assets (`/assets/*`)  | cache-first                          | Vite fingerprints names, so cached entries are immutable |
 | Other same-origin static (icons …) | cache-first                          | installed shell renders offline                          |
 | Current-trip API reads (S3)        | network-first → data cache fallback  | current trip is viewable offline, reconciles online      |

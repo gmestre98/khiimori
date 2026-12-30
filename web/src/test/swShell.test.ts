@@ -80,7 +80,7 @@ function loadWorker() {
       waitUntil: () => {},
     })
     const text = responded.then((r) => r.text())
-    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(5000)
     return text
   }
   return { cache, net, install, open }

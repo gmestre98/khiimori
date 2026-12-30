@@ -1,5 +1,5 @@
 // How long a screen waits for the network before it uses the copy on the phone.
-export const SAVED_AFTER_MS = 2000
+export const SAVED_AFTER_MS = 5000
 
 // freshOrSaved gives the fresh value when it arrives soon; on a weak connection
 // it settles for the saved copy instead. With nothing saved it keeps waiting. A
