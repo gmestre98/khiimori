@@ -10,6 +10,7 @@ import {
   type Photo,
 } from '../lib/api'
 import { JournalEditor } from './JournalEditor'
+import { keepNewest } from './journalQueue'
 
 // summarize turns a cached entry (and its cached photos) into the one-line
 // preview shown on the collapsed row. Empty string means "nothing written yet",
@@ -67,10 +68,7 @@ export function DayDiary({
       // failure (offline included) just leaves the cached preview standing.
       return Promise.all([
         fetchJournalEntry(tripId, dayId, controller.signal)
-          .then((e) => {
-            void writeCache(cacheKeys.journal(tripId, dayId), e)
-            return e
-          })
+          .then((e) => keepNewest(tripId, dayId, e))
           .catch((err: unknown) => {
             if (err instanceof JournalEntryNotFoundError) return null
             throw err

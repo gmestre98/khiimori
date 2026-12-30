@@ -14,6 +14,7 @@ import {
 } from '../lib/api'
 import { cacheKeys } from '../lib/cacheKeys'
 import { readCache, writeCache } from '../lib/resourceCache'
+import { keepNewest } from '../journal/journalQueue'
 import { reconcilePhotos } from '../journal/photoList'
 
 // DaySummary is everything the travelogue needs for one day: the resolved day
@@ -55,7 +56,7 @@ async function loadDaySummary(
   }
   try {
     const entry = await orOnPhone(
-      fetchJournalEntry(tripId, day.id, signal),
+      fetchJournalEntry(tripId, day.id, signal).then((e) => keepNewest(tripId, day.id, e)),
       cacheKeys.journal(tripId, day.id),
     )
     // Reuse the phone's photo objects where nothing changed, so the links (and

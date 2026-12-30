@@ -115,6 +115,28 @@ export async function enqueue(kind: MutationKind, payload: unknown): Promise<Que
   return mutation
 }
 
+// replaceQueued puts one new write in the place of older ones that it makes
+// obsolete, at the position of the first, in one step. It gets a new id, so a
+// replay that just sent the old write can't remove the new one.
+export async function replaceQueued(old: QueuedMutation[], payload: unknown): Promise<void> {
+  const db = await openDB()
+  const next: QueuedMutation = {
+    ...old[0],
+    id: crypto.randomUUID(),
+    payload,
+    enqueuedAt: new Date().toISOString(),
+  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite')
+    const store = tx.objectStore(STORE_NAME)
+    for (const m of old) store.delete(m.id)
+    store.add(next)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
 // getAll returns all queued mutations sorted by seq (enqueue order).
 export async function getAll(): Promise<QueuedMutation[]> {
   const db = await openDB()
