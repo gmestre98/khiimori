@@ -111,7 +111,7 @@ const TILE_HOST_RE = /(^|\.)tile\.openstreetmap\.org$/
 
 // SHELL_WAIT_MS is how long opening the app waits for the network before it
 // opens the saved version instead.
-const SHELL_WAIT_MS = 2000
+const SHELL_WAIT_MS = 5000
 
 // The SPA document, saved with all its scripts and styles (see saveShell).
 const SHELL_DOC = '/index.html'
