@@ -9,6 +9,9 @@ const DARK =
 // The page follows the phone's light or dark mode; ticking #flip shows the other.
 const THEME = `.page{${LIGHT}}#flip:checked~.page{${DARK}}html{background:#eef0ec}html:has(#flip:checked){background:#10161d}@media(prefers-color-scheme:dark){.page{${DARK}}#flip:checked~.page{${LIGHT}}html{background:#10161d}html:has(#flip:checked){background:#eef0ec}}`
 
+// With all trips in the page (.all), only the list or the trip being read shows:
+// the one the address points at or into. Browsers too old for that show the lot.
+//
 // #flip sits mid-screen, unseen: ticking it through its label focuses it, and
 // anywhere near the edge the browser would scroll the page to show it.
 export const PAGE_CSS = `${THEME}
@@ -25,7 +28,7 @@ h1,h2,h3,p,ul,ol,figure{margin:0;padding:0}
 ul,ol{list-style:none}
 small{display:block;font-size:13px;line-height:18px;color:var(--muted)}
 .text,.diary p,article p{white-space:pre-wrap}
-.cover{display:block;width:100%;height:270px;object-fit:cover}
+.cover{height:270px;background:center/cover no-repeat;print-color-adjust:exact}
 .top{padding:22px 20px 18px}
 h1{font-size:40px;line-height:1.05}
 .top p{margin-top:8px}.top .when{margin:0;color:var(--muted)}
@@ -35,9 +38,10 @@ nav::-webkit-scrollbar,.photos::-webkit-scrollbar{display:none}
 nav a{flex:1 0 auto;min-width:48px;height:52px;padding:0 6px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink);text-decoration:none;font-size:12px;line-height:14px}
 nav b{font-size:22px;line-height:24px}
 nav .today{background:var(--ink);color:var(--bg)}
-.bar-top label{flex:none;width:52px;height:52px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-left:1px solid var(--line)}
-.bar-top svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}.bar-top svg path{fill:currentColor}
-#flip:focus-visible~.page .bar-top label,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.theme,.back{flex:none;width:52px;height:52px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.bar-top .theme{border-left:1px solid var(--line)}.bar-top .back{width:44px;border-right:1px solid var(--line);color:var(--ink)}
+.theme svg,.back svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}.theme svg path{fill:currentColor}
+#flip:focus-visible~.page .theme,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .day{padding:32px 0 8px;display:flex;flex-direction:column;gap:18px}
 .day>*{margin-inline:20px}
 .day>header{display:flex;gap:14px;align-items:center}
@@ -77,8 +81,8 @@ time{flex:0 0 44px;font-size:14px;line-height:22px;color:var(--muted);font-varia
 .pin{flex:none;width:44px;height:44px;margin:-6px -8px 0 0;display:flex;align-items:center;justify-content:center}
 .pin svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}
 summary{min-height:44px;line-height:44px;font-size:15px;color:var(--accent);cursor:pointer}
-#people,#money{padding:40px 20px 8px}
-#people>p,#money>p{margin-top:4px}
+.extra{padding:40px 20px 8px}
+.extra>p{margin-top:4px}
 h3{font-size:20px;line-height:26px;margin:22px 0 10px}
 article{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:10px}
 article img{display:block;width:100%;border-radius:10px;background:#fff;margin-bottom:12px}
@@ -90,10 +94,20 @@ article span{display:block;margin-top:8px;font-size:14px;line-height:20px;color:
 .cat b{font-weight:600}.cat i{font-style:normal;color:var(--muted)}
 .bar{height:8px;border-radius:4px;background:var(--surface-3);margin:8px 0 6px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--ok)}.bar .over{background:var(--warn)}
+.list{padding:28px 20px 8px}
+.list header{display:flex;align-items:flex-start;justify-content:space-between}
+.list header p{color:var(--muted)}.list .theme{margin:-4px -14px 0 0}
+.list h2{font-size:24px;margin:28px 0 4px}
+.card{display:flex;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;scroll-margin-top:30vh}
+.card .cover{flex:none;width:112px;height:84px;border-radius:12px}
+.card b,.card span span{display:block}
+.card b{font:500 21px/25px Newsreader,Georgia,serif;letter-spacing:-.01em}
+.card span span{font-size:14px;line-height:20px;color:var(--muted)}
+@supports selector(:has(*)){.all .trip:not(:target,:has(:target)),.all:has(.trip:target,.trip :target) .list{display:none}}
 footer{border-top:1px solid var(--line);margin-top:28px;padding:20px 20px 36px;font-size:14px;line-height:20px;color:var(--muted)}
 @media print{.bar-top{display:none}.photos{flex-wrap:wrap}}`
 
 // Marks today in the row of days, keeps the light/dark choice where the phone
 // allows it, and around the full-screen photos puts you back where you were,
 // with the row at the photo you got to. Holds nothing from the trip.
-export const PAGE_SCRIPT = `(function(){var d=new Date(),t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2),a=document.querySelector('nav a[data-date="'+t+'"]'),n=document.querySelector('nav');if(a){a.className='today';a.setAttribute('aria-current','date');if(a.getBoundingClientRect().right>n.getBoundingClientRect().right)n.scrollLeft=a.offsetLeft-n.offsetWidth/2}var f=document.getElementById('flip'),m=matchMedia('(prefers-color-scheme: dark)'),k='khiimori-page-theme';try{var s=localStorage.getItem(k);if(s)f.checked=(s==='dark')!==m.matches}catch(e){}f.addEventListener('change',function(){try{localStorage.setItem(k,f.checked!==m.matches?'dark':'light')}catch(e){}});var g=null,at=0,y=null,mine=false;function shot(){var h=location.hash;return/^#p\\d+-\\d+$/.test(h)?document.getElementById(h.slice(1)):null}function moved(){var s=shot();if(s){g=s.parentNode;at=[].indexOf.call(g.children,s)}else if(g){var r=g,c=r.children[at];g=null;mine=false;if(c)r.scrollLeft+=c.getBoundingClientRect().left-r.getBoundingClientRect().left-20;if(y!==null)scrollTo(0,y);y=null}}function shut(){if(mine){mine=false;history.back()}else if(g)location.replace('#s'+g.children[at].id.slice(1))}addEventListener('hashchange',moved);moved();document.addEventListener('scroll',function(e){if(g&&e.target===g&&getComputedStyle(g).position==='fixed')at=Math.round(g.scrollLeft/g.clientWidth)},true);document.addEventListener('click',function(e){var o=e.target.closest('.open,.shut');if(!o)return;if(o.className==='open'){y=scrollY;mine=true}else{e.preventDefault();shut()}});document.addEventListener('keydown',function(e){if(!g)return;if(e.key==='Escape')shut();var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();g.scrollBy({left:d*g.clientWidth,behavior:'smooth'})}})})()`
+export const PAGE_SCRIPT = `(function(){var d=new Date(),t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);function today(){document.querySelectorAll('nav a[data-date="'+t+'"]').forEach(function(a){var n=a.parentNode;if(a.className||!n.offsetWidth)return;a.className='today';a.setAttribute('aria-current','date');if(a.getBoundingClientRect().right>n.getBoundingClientRect().right)n.scrollLeft=a.offsetLeft-n.offsetWidth/2})}today();addEventListener('hashchange',today);var f=document.getElementById('flip'),m=matchMedia('(prefers-color-scheme: dark)'),k='khiimori-page-theme';try{var s=localStorage.getItem(k);if(s)f.checked=(s==='dark')!==m.matches}catch(e){}f.addEventListener('change',function(){try{localStorage.setItem(k,f.checked!==m.matches?'dark':'light')}catch(e){}});var g=null,at=0,y=null,mine=false;function shot(){var h=location.hash;return/^#(t\\d+-)?p\\d+-\\d+$/.test(h)?document.getElementById(h.slice(1)):null}function moved(){var s=shot();if(s){g=s.parentNode;at=[].indexOf.call(g.children,s)}else if(g){var r=g,c=r.children[at];g=null;mine=false;if(c)r.scrollLeft+=c.getBoundingClientRect().left-r.getBoundingClientRect().left-20;if(y!==null)scrollTo(0,y);y=null}}function shut(){if(mine){mine=false;history.back()}else if(g)location.replace(g.children[at].querySelector('.shut').hash)}addEventListener('hashchange',moved);moved();document.addEventListener('scroll',function(e){if(g&&e.target===g&&getComputedStyle(g).position==='fixed')at=Math.round(g.scrollLeft/g.clientWidth)},true);document.addEventListener('click',function(e){var o=e.target.closest('.open,.shut');if(!o)return;if(o.className==='open'){y=scrollY;mine=true}else{e.preventDefault();shut()}});document.addEventListener('keydown',function(e){if(!g)return;if(e.key==='Escape')shut();var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();g.scrollBy({left:d*g.clientWidth,behavior:'smooth'})}})})()`

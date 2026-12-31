@@ -78,7 +78,7 @@ describe('TripExportDialog', () => {
     fireEvent.click(await screen.findByLabelText(/^Custom/))
     fireEvent.change(screen.getByLabelText(/in MB/), { target: { value: '0.5' } })
     make()
-    expect(await screen.findByRole('alert')).toHaveTextContent(/smallest this trip can be is 2 MB/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/smallest this file can be is 2 MB/)
     expect(build).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText(/in MB/), { target: { value: '80' } })
     make()
@@ -91,6 +91,22 @@ describe('TripExportDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /check your connection.*\(offline\)/i,
     )
+  })
+
+  it('exports every trip when no trip is given', async () => {
+    cleanup()
+    render(<TripExportDialog onClose={() => {}} />)
+    const build = mockTrip(3)
+    const trips = vi.spyOn(api, 'fetchTrips')
+    trips.mockResolvedValue({ current: [], upcoming: [], past: [] })
+    make()
+    expect(await screen.findByRole('alert')).toHaveTextContent('You have no trips to export yet.')
+    const book = await loader.loadTripPage(trip, {} as never, new AbortController().signal)
+    vi.spyOn(loader, 'loadAllTrips').mockResolvedValue([book, book])
+    make()
+    expect(await screen.findByText('Your trips are ready')).toBeInTheDocument()
+    expect(build.mock.calls[0][0]).toHaveLength(2)
+    expect(build.mock.calls[0][1]).toMatchObject({ all: true })
   })
 
   it('hands over to the Google Docs export', async () => {

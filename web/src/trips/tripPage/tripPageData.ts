@@ -13,7 +13,9 @@ import {
   type Day,
   type PeopleNote,
   type Photo,
+  UnauthorizedError,
   type Trip,
+  type TripsResponse,
 } from '../../lib/api'
 
 // What to put in the page.
@@ -42,10 +44,30 @@ export interface TripPageData {
   days: PageDay[]
   people: PeopleNote[]
   rollup: BudgetRollup | null
+  // The heading the trip goes under on the page with all trips.
+  group?: string
 }
 
 // How many days are read at a time.
 const DAYS_AT_ONCE = 4
+
+// RETRY_AFTER_MS are the waits before trying a read again. Every trip together
+// is hundreds of reads: one dropped request shouldn't lose the whole export.
+const RETRY_AFTER_MS = [500, 2000]
+
+async function retrying<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (const wait of RETRY_AFTER_MS) {
+    try {
+      return await read()
+    } catch (err) {
+      signal.throwIfAborted()
+      if (err instanceof UnauthorizedError) throw err
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      signal.throwIfAborted()
+    }
+  }
+  return read()
+}
 
 // loadDayPhotos lists the photos of a day you can see: yours, then the others'.
 // Also used to get fresh links when the first ones run out during a long export.
@@ -70,12 +92,16 @@ export async function loadTripPage(
   opts: TripPageOptions,
   signal: AbortSignal,
 ): Promise<TripPageData> {
-  const [settings, sharing, rollup, people] = await Promise.all([
-    fetchJournalSettings(trip.id, signal),
-    fetchSharingData(trip.id, signal),
-    opts.prices ? fetchBudgetRollup(trip.id, signal) : null,
-    opts.people ? listPeople(trip.id, signal) : [],
-  ])
+  const [settings, sharing, rollup, people] = await retrying(
+    () =>
+      Promise.all([
+        fetchJournalSettings(trip.id, signal),
+        fetchSharingData(trip.id, signal),
+        opts.prices ? fetchBudgetRollup(trip.id, signal) : null,
+        opts.people ? listPeople(trip.id, signal) : [],
+      ]),
+    signal,
+  )
   const split = settings.mode === 'each' || settings.has_own_entries
   const nameOf = (ownerId: string): string => {
     if (!split) return ''
@@ -113,9 +139,37 @@ export async function loadTripPage(
   const worker = async () => {
     while (next < dates.length) {
       const i = next++
-      days[i] = await loadDay(dates[i])
+      days[i] = await retrying(() => loadDay(dates[i]), signal)
     }
   }
   await Promise.all(Array.from({ length: Math.min(DAYS_AT_ONCE, dates.length) }, worker))
   return { trip, days, people, rollup }
+}
+
+// loadAllTrips reads every trip, one after the other, in the order the app lists
+// them. As with one trip, it fails rather than leave a trip out.
+export async function loadAllTrips(
+  trips: TripsResponse,
+  opts: TripPageOptions,
+  signal: AbortSignal,
+  onTrip: (n: number, total: number) => void,
+): Promise<TripPageData[]> {
+  const list = [
+    ...(trips.current ?? []).map((trip) => ({ trip, group: 'Current' })),
+    ...(trips.upcoming ?? []).map((trip) => ({ trip, group: 'Upcoming' })),
+    ...(trips.past ?? []).map((trip) => ({ trip, group: 'Past' })),
+  ]
+  const books: TripPageData[] = []
+  for (const { trip, group } of list) {
+    onTrip(books.length + 1, list.length)
+    try {
+      books.push({ ...(await loadTripPage(trip, opts, signal)), group })
+    } catch (err) {
+      if (signal.aborted || err instanceof UnauthorizedError) throw err
+      throw new Error(`${trip.name}: ${err instanceof Error ? err.message : String(err)}`, {
+        cause: err,
+      })
+    }
+  }
+  return books
 }

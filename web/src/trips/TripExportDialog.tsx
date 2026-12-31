@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { UnauthorizedError, type Trip } from '../lib/api'
+import { UnauthorizedError, fetchTrips, type Trip } from '../lib/api'
 import { Button, Sheet } from '../components/ui'
 import { ExportDialog } from './ExportDialog'
 import type { BuildProgress, BuiltPage } from './tripPage/buildTripPage'
@@ -15,8 +15,8 @@ import './tripExport.css'
 
 type Step =
   | { kind: 'choose'; error?: string }
-  | { kind: 'reading' }
-  | { kind: 'size'; data: TripPageData; estimate: SizeEstimate }
+  | { kind: 'reading'; trip?: { n: number; total: number } }
+  | { kind: 'size'; data: TripPageData[]; estimate: SizeEstimate }
   | { kind: 'making'; progress: BuildProgress | null }
   | { kind: 'ready'; page: BuiltPage; url: string }
 
@@ -50,9 +50,11 @@ async function keepAwake(): Promise<() => void> {
   }
 }
 
-// TripExportDialog exports one trip: as a web page made on this phone — a single
-// file to keep or send — or as a Google Doc (ExportDialog).
-export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
+// TripExportDialog exports a trip, or every trip when none is given: as a web page
+// made on this phone — a single file to keep or send — or as a Google Doc
+// (ExportDialog).
+export function TripExportDialog({ trip, onClose }: { trip?: Trip; onClose: () => void }) {
+  const name = trip ? trip.name : 'all trips'
   const [format, setFormat] = useState<'page' | 'doc'>('page')
   const [inDocs, setInDocs] = useState(false)
   const [include, setInclude] = useState<TripPageOptions>({
@@ -101,14 +103,22 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
     const signal = start()
     setStep({ kind: 'reading' })
     try {
-      const [{ loadTripPage }, { pageBaseBytes }] = await Promise.all([
+      const [{ loadAllTrips, loadTripPage }, { pageBaseBytes }] = await Promise.all([
         import('./tripPage/tripPageData'),
         import('./tripPage/buildTripPage'),
       ])
-      const data = await loadTripPage(trip, include, signal)
+      const data = trip
+        ? [await loadTripPage(trip, include, signal)]
+        : await loadAllTrips(await fetchTrips(signal), include, signal, (n, total) => {
+            if (!signal.aborted) setStep({ kind: 'reading', trip: { n, total } })
+          })
       if (signal.aborted) return
+      if (data.length === 0) {
+        setStep({ kind: 'choose', error: 'You have no trips to export yet.' })
+        return
+      }
       const estimate = estimateSize(
-        data.days.map((d) => d.photos),
+        data.flatMap((t) => t.days.map((d) => d.photos)),
         quality,
         pageBaseBytes(data),
       )
@@ -119,7 +129,7 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
     }
   }
 
-  async function make(data: TripPageData, limit: number) {
+  async function make(data: TripPageData[], limit: number) {
     const signal = start()
     setStep({ kind: 'making', progress: null })
     const release = await keepAwake()
@@ -129,6 +139,7 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
         quality,
         limit,
         signal,
+        all: !trip,
         onProgress: (progress) => {
           if (!signal.aborted) setStep({ kind: 'making', progress })
         },
@@ -148,17 +159,23 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
   async function share(file: File) {
     setShareFailed(false)
     try {
-      await navigator.share({ files: [file], title: trip.name })
+      await navigator.share({ files: [file], title: trip ? trip.name : 'My trips' })
     } catch (err) {
       // Closing the phone's share menu is not a failure.
       if (!(err instanceof DOMException && err.name === 'AbortError')) setShareFailed(true)
     }
   }
 
-  if (inDocs) return <ExportDialog tripId={trip.id} tripName={trip.name} open onClose={onClose} />
+  if (inDocs) {
+    return trip ? (
+      <ExportDialog tripId={trip.id} tripName={trip.name} open onClose={onClose} />
+    ) : (
+      <ExportDialog allTrips open onClose={onClose} />
+    )
+  }
 
   return (
-    <Sheet open onClose={onClose} title={`Export ${trip.name}`}>
+    <Sheet open onClose={onClose} title={`Export ${name}`}>
       <div className="trip-export">
         {step.kind === 'choose' && (
           <form
@@ -169,7 +186,7 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
               else void read()
             }}
           >
-            <h2 className="trip-export-title">Export {trip.name}</h2>
+            <h2 className="trip-export-title">Export {name}</h2>
             <fieldset className="trip-export-group">
               <legend className="visually-hidden">Export as</legend>
               <label className="trip-export-choice">
@@ -182,7 +199,9 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
                 <span>
                   <b>Web page</b>
                   <span>
-                    One file to keep on your phone or send to someone. Opens without internet.
+                    {trip
+                      ? 'One file to keep on your phone or send to someone. Opens without internet.'
+                      : 'One file with every trip, to keep or send. Opens without internet.'}
                   </span>
                 </span>
               </label>
@@ -253,11 +272,17 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
         )}
 
         {step.kind === 'reading' && (
-          <Working title="Reading your trip…" onCancel={backToChoices} progress={null} />
+          <Working
+            title={trip ? 'Reading your trip…' : 'Reading your trips…'}
+            detail={step.trip && `Trip ${step.trip.n} of ${step.trip.total}`}
+            progress={step.trip ? (step.trip.n - 1) / step.trip.total : null}
+            onCancel={backToChoices}
+          />
         )}
 
         {step.kind === 'size' && (
           <SizeStep
+            all={!trip}
             estimate={step.estimate}
             onBack={backToChoices}
             onPick={(limit) => void make(step.data, limit)}
@@ -280,7 +305,7 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
         {step.kind === 'ready' && (
           <>
             <h2 className="trip-export-title" role="status">
-              Your trip page is ready
+              {trip ? 'Your trip page is ready' : 'Your trips are ready'}
             </h2>
             <div className="trip-export-file">
               <b>{step.page.file.name}</b>
@@ -300,8 +325,8 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
               </p>
             )}
             <p className="trip-export-note">
-              This is a copy of the trip as it is now. Anyone you send it to can read everything in
-              it.
+              This is a copy of {trip ? 'the trip as it is' : 'your trips as they are'} now. Anyone
+              you send it to can read everything in it.
             </p>
             {shareFailed && (
               <p role="alert" className="auth-error">
@@ -358,17 +383,22 @@ function Working({
   )
 }
 
-// SizeStep asks how big the file may be when a trip has a lot of photos.
+// SizeStep asks how big the file may be when there are a lot of photos.
 function SizeStep({
+  all,
   estimate,
   onPick,
   onBack,
 }: {
+  all: boolean
   estimate: SizeEstimate
   onPick: (limit: number) => void
   onBack: () => void
 }) {
-  const [choice, setChoice] = useState<number | 'custom'>(100)
+  // Starts on the most that a phone still opens well.
+  const [choice, setChoice] = useState<number | 'custom'>(
+    () => SHARES.findLast((s) => (estimate.full * s) / 100 <= BIG_FILE_BYTES) ?? SHARES[0],
+  )
   const [custom, setCustom] = useState('')
   const [asked, setAsked] = useState(false)
 
@@ -392,7 +422,9 @@ function SizeStep({
 
   return (
     <form className="trip-export" onSubmit={submit} noValidate>
-      <h2 className="trip-export-title">This trip has a lot of photos</h2>
+      <h2 className="trip-export-title">
+        {all ? 'Your trips have' : 'This trip has'} a lot of photos
+      </h2>
       <p className="trip-export-note">
         With all {estimate.photos} photos the file is about {formatSize(estimate.full)}. How big can
         it be? Days with the most photos lose some first, and every day keeps at least one.
@@ -444,7 +476,7 @@ function SizeStep({
       )}
       {choice === 'custom' && asked && tooSmall && (
         <p role="alert" className="auth-error">
-          The smallest this trip can be is {Math.ceil(estimate.smallest / 1e6)} MB, with one photo
+          The smallest this file can be is {Math.ceil(estimate.smallest / 1e6)} MB, with one photo
           per day.
         </p>
       )}
