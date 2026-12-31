@@ -1,3 +1,4 @@
+import { apiUrl } from '../../lib/api'
 import { photoCacheKey, PHOTO_CACHE } from '../../lib/photoCache'
 
 // Reading photos and getting them ready to be written inside an exported page.
@@ -20,9 +21,15 @@ export async function fetchImage(url: string, signal: AbortSignal): Promise<Blob
     // A copy stored from an <img> is unreadable here (opaque): download instead.
     if (kept && kept.ok) return kept.blob()
   }
-  const res = await fetch(url, { mode: 'cors', credentials: 'omit', signal })
+  // Photos come from signed links; covers from our own API, which needs the
+  // session.
+  const credentials = url.startsWith(apiUrl('/')) ? 'include' : 'omit'
+  const res = await fetch(url, { mode: 'cors', credentials, signal })
   if (!res.ok) throw new Error(`image returned HTTP ${res.status}`)
-  return res.blob()
+  const image = await res.blob()
+  // Hosting answers an unknown address with the app's own page, status 200.
+  if (image.type.startsWith('text/')) throw new Error('not an image')
+  return image
 }
 
 // shrinkForPhone scales a photo down to phone size as a JPEG, the right way up.
