@@ -84,9 +84,11 @@ export function TripExportDialog({ trip, onClose }: { trip: Trip; onClose: () =>
 
   function fail(err: unknown, signal: AbortSignal) {
     if (signal.aborted || err instanceof UnauthorizedError) return
+    // The reason goes along: without it a fault of ours passes for bad wifi.
+    const reason = err instanceof Error ? err.message : String(err)
     setStep({
       kind: 'choose',
-      error: 'Couldn’t make the page. Check your connection and try again.',
+      error: `Couldn’t make the page. Try again, and check your connection if it keeps happening. (${reason})`,
     })
   }
 

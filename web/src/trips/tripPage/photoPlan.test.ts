@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { encodedBytes, estimateSize, fillOrder, formatSize, keepOrder } from './photoPlan'
+import {
+  encodedBytes,
+  estimateSize,
+  fillOrder,
+  formatSize,
+  keepOrder,
+  type PlannedPhoto,
+} from './photoPlan'
 
-const photos = (n: number, size = 3_000) =>
-  Array.from({ length: n }, () => ({ caption: '', size_bytes: size }))
+// As the server sends them: a photo without a caption has no caption at all.
+const photos = (n: number, size = 3_000): PlannedPhoto[] =>
+  Array.from({ length: n }, () => ({ size_bytes: size }))
 
 function perDay(days: number[], keep: number): number[] {
   const { picks } = fillOrder(days.map((n) => photos(n)))
