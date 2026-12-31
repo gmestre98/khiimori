@@ -5,7 +5,7 @@ import { useCachedResource } from '../lib/useCachedResource'
 import { cacheKeys } from '../lib/cacheKeys'
 import { CacheStatus } from '../components/CacheStatus'
 import { Icon } from '../components/ui/Icon'
-import { ExportDialog } from './ExportDialog'
+import { TripExportDialog } from './TripExportDialog'
 import { WaitingToSync } from './WaitingToSync'
 import { useTripQueue } from './syncQueue'
 import { buildDayMetas, useTripDays, type DayMeta } from './tripDays'
@@ -144,7 +144,7 @@ function TripMenu({
             if (ref.current) ref.current.open = false
             onExport()
           }}
-          aria-label={`Export ${trip.name} to Google Docs`}
+          aria-label={`Export ${trip.name}`}
         >
           Export…
         </button>
@@ -429,9 +429,7 @@ function TripShellBody({
           </h1>
         </div>
       </header>
-      {exportOpen && (
-        <ExportDialog tripId={trip.id} tripName={trip.name} open onClose={onExportClose} />
-      )}
+      {exportOpen && <TripExportDialog trip={trip} onClose={onExportClose} />}
       {syncOpen && (
         <WaitingToSync
           open
