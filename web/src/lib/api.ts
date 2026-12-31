@@ -1544,10 +1544,11 @@ export interface Photo {
   id: string
   journal_entry_id: string
   storage_url: string
-  thumbnail_url: string
+  /** Left out by the server when there isn't one, as are preview and caption. */
+  thumbnail_url?: string
   /** Tiny inline base64 data URI (LQIP) shown blurred as an instant placeholder. */
   preview?: string
-  caption: string
+  caption?: string
   size_bytes: number
   created_at: string
 }

@@ -18,7 +18,6 @@ const trip = {
 function mockTrip(photoCount: number) {
   const photos = Array.from({ length: photoCount }, (_, i) => ({
     id: `p${i}`,
-    caption: '',
     size_bytes: 4_000_000,
   })) as Photo[]
   vi.spyOn(loader, 'loadTripPage').mockResolvedValue({
@@ -89,7 +88,9 @@ describe('TripExportDialog', () => {
   it('says so when the trip can’t be read', async () => {
     vi.spyOn(loader, 'loadTripPage').mockRejectedValue(new Error('offline'))
     make()
-    expect(await screen.findByRole('alert')).toHaveTextContent(/check your connection/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /check your connection.*\(offline\)/i,
+    )
   })
 
   it('hands over to the Google Docs export', async () => {

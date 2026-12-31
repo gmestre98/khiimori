@@ -38,12 +38,11 @@ const day = (n: number, over: Partial<Day> = {}): Day => ({
   plan_items: [],
   ...over,
 })
-const photo = (id: string, caption = ''): Photo => ({
+// As the server sends it: no caption or thumbnail when there isn't one.
+const photo = (id: string): Photo => ({
   id,
   journal_entry_id: 'j',
   storage_url: `https://photos.test/trips/t1/${id}`,
-  thumbnail_url: '',
-  caption,
   size_bytes: 3000,
   created_at: '',
 })
