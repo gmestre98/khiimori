@@ -189,7 +189,7 @@ function happenedHtml(items: PlanItem[]): string {
 function photosHtml(shown: Photo[], total: number, dayNumber: number): string {
   if (total === 0) return ''
   const tiles = shown.map((p, i) => {
-    const caption = p.caption.trim()
+    const caption = p.caption?.trim()
     const name = caption || `Photo ${i + 1} of day ${dayNumber}`
     const id = `p${dayNumber}-${i}`
     return `<figure><input type="checkbox" class="zoom" id="${id}" aria-label="${esc(name)}, full screen"><label for="${id}"><img src="${image(p.id)}" alt="${esc(name)}" decoding="async"></label>${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure>`

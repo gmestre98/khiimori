@@ -7,7 +7,7 @@
 
 // ExportPhoto is what the plan needs to know about a photo.
 export interface PlannedPhoto {
-  caption: string
+  caption?: string
   size_bytes: number
 }
 
@@ -49,8 +49,9 @@ export function keepOrder(photos: PlannedPhoto[]): number[] {
     }
   }
   const all = photos.map((_, i) => i)
-  pick(all.filter((i) => photos[i].caption.trim() !== ''))
-  pick(all.filter((i) => photos[i].caption.trim() === ''))
+  const captioned = (i: number) => !!photos[i].caption?.trim()
+  pick(all.filter((i) => captioned(i)))
+  pick(all.filter((i) => !captioned(i)))
   return order
 }
 

@@ -65,7 +65,7 @@ export async function reconcilePhotos(
       if (!old || !sameMeta(old, p)) return p
       const [keepFull, keepThumb] = await Promise.all([
         usable(old.storage_url, now),
-        usable(old.thumbnail_url, now),
+        usable(old.thumbnail_url ?? '', now),
       ])
       if (keepFull && keepThumb) return old
       return {
