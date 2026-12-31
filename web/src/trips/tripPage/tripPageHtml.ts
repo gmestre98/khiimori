@@ -16,8 +16,9 @@ import { PAGE_CSS, PAGE_SCRIPT } from './tripPageStyle'
 // Writes the exported trip page. Two things shape it:
 //  - it's one file with nothing outside it, so it opens without internet;
 //  - some phones show saved pages with scripts off, so everything (jumping to a
-//    day, light/dark, opening a photo) works with HTML and CSS alone. The small
-//    script only adds marking today and remembering light/dark.
+//    day, light/dark, going through photos) works with HTML and CSS alone. The small
+//    script only adds marking today, remembering light/dark and keeping your
+//    place around the full-screen photos.
 
 export interface FontFace {
   family: string
@@ -185,14 +186,16 @@ function happenedHtml(items: PlanItem[]): string {
     : ''
 }
 
-// A photo opens full screen by ticking the hidden box its label belongs to.
+// Tapping a photo goes to its #p link, which turns the day's row of photos into
+// a full-screen one you swipe through, starting at that photo. Closing goes to
+// the #s link of the photo you're on, so its row is back where you are.
 function photosHtml(shown: Photo[], total: number, dayNumber: number): string {
   if (total === 0) return ''
   const tiles = shown.map((p, i) => {
     const caption = p.caption?.trim()
     const name = caption || `Photo ${i + 1} of day ${dayNumber}`
-    const id = `p${dayNumber}-${i}`
-    return `<figure><input type="checkbox" class="zoom" id="${id}" aria-label="${esc(name)}, full screen"><label for="${id}"><img src="${image(p.id)}" alt="${esc(name)}" decoding="async"></label>${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure>`
+    const id = `${dayNumber}-${i}`
+    return `<figure id="p${id}"><a id="s${id}" class="open" href="#p${id}" aria-label="${esc(name)}, full screen"><img src="${image(p.id)}" alt="${esc(name)}" decoding="async"></a>${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}<a class="shut" href="#s${id}" aria-label="Close"><i>${i + 1} / ${shown.length}</i></a></figure>`
   })
   const count =
     shown.length < total ? `<p class="count">${shown.length} of ${total} photos</p>` : ''
@@ -332,7 +335,7 @@ export function renderTripPage(data: TripPageData, input: RenderInput): string {
 <div class="page">
 ${cover}
 <header class="top"><h1>${esc(trip.name)}</h1>${trip.destinations.length ? `<p>${esc(trip.destinations.join(', '))}</p>` : ''}<p class="when">${dateRange(trip.start_date, trip.end_date)} · ${days.length} ${days.length === 1 ? 'day' : 'days'}</p></header>
-<div class="bar-top"><nav aria-label="Jump to">${strip}${people && jump('people', '✎', 'People')}${budget && jump('money', currencySign(trip.base_currency), 'Budget')}</nav><label for="flip" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg></label></div>
+<div class="bar-top"><nav aria-label="Jump to">${people && jump('people', '✎', 'People')}${strip}${budget && jump('money', currencySign(trip.base_currency), 'Budget')}</nav><label for="flip" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg></label></div>
 <main>${days.map((d, i) => dayHtml(d, metas[i], input, today, money)).join('\n')}
 ${people}${budget}</main>
 <footer>Saved from Khiimori on ${saved}. Changes made after that aren’t in this copy.</footer>

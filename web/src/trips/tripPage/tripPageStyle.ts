@@ -9,15 +9,15 @@ const DARK =
 // The page follows the phone's light or dark mode; ticking #flip shows the other.
 const THEME = `.page{${LIGHT}}#flip:checked~.page{${DARK}}html{background:#eef0ec}html:has(#flip:checked){background:#10161d}@media(prefers-color-scheme:dark){.page{${DARK}}#flip:checked~.page{${LIGHT}}html{background:#10161d}html:has(#flip:checked){background:#eef0ec}}`
 
-// #flip and .zoom sit mid-screen, unseen: ticking one through its label focuses
-// it, and anywhere near the edge the browser would scroll the page to show it.
+// #flip sits mid-screen, unseen: ticking it through its label focuses it, and
+// anywhere near the edge the browser would scroll the page to show it.
 export const PAGE_CSS = `${THEME}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:80px}
 body{margin:0}
 .page{background:var(--bg);color:var(--ink);font:16px/1.5 'Public Sans',system-ui,sans-serif;min-height:100vh;overflow-wrap:anywhere}
 .page>*{max-width:720px;margin-inline:auto}
-#flip,.zoom{position:fixed;top:50%;left:50%;opacity:0;pointer-events:none}
+#flip{position:fixed;top:50%;left:50%;opacity:0;pointer-events:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 a{color:var(--accent)}
 h1,h2,h3,.date b,nav b,.diary p,article p{font-family:Newsreader,Georgia,serif;font-weight:500;letter-spacing:-.01em}
@@ -37,7 +37,7 @@ nav b{font-size:22px;line-height:24px}
 nav .today{background:var(--ink);color:var(--bg)}
 .bar-top label{flex:none;width:52px;height:52px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-left:1px solid var(--line)}
 .bar-top svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}.bar-top svg path{fill:currentColor}
-#flip:focus-visible~.page .bar-top label,.zoom:focus-visible+label,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#flip:focus-visible~.page .bar-top label,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .day{padding:32px 0 8px;display:flex;flex-direction:column;gap:18px}
 .day>*{margin-inline:20px}
 .day>header{display:flex;gap:14px;align-items:center}
@@ -49,11 +49,19 @@ h2{font-size:28px;line-height:32px}
 .day>.photos{margin-inline:0}
 .photos{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity;padding:0 20px;scroll-padding:0 20px}
 figure{flex:none;max-width:84%;scroll-snap-align:start;width:min-content}
-.photos label{display:block;cursor:zoom-in}
+.open{display:block;cursor:zoom-in;scroll-margin-top:20vh}
+.shut{display:none}
 .photos img{display:block;height:280px;width:auto;min-width:120px;max-width:min(84vw,600px);object-fit:cover;border-radius:12px;background:var(--surface-3)}
 figcaption{margin-top:6px;font-size:13px;line-height:18px;color:var(--muted)}
-.zoom:checked+label{position:fixed;inset:0;z-index:9;background:#000;cursor:zoom-out}
-.zoom:checked+label img{width:100%;height:100%;max-width:none;border-radius:0;object-fit:contain;background:none}
+.photos:has(figure:target){position:fixed;inset:0;z-index:9;margin:0;padding:0;gap:0;background:#000;scroll-padding:0;scroll-snap-type:x mandatory;overscroll-behavior:contain;touch-action:pan-x pinch-zoom}
+.photos:has(figure:target) figure{position:relative;width:100%;height:100%;max-width:none;scroll-snap-stop:always}
+.photos:has(figure:target) .open{height:100%}
+.photos:has(figure:target) img{width:100%;height:100%;max-width:none;border-radius:0;object-fit:contain;background:none}
+.photos:has(figure:target) figcaption{position:absolute;inset:auto 0 0;margin:0;padding:40px 20px 24px;font-size:15px;line-height:22px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+.photos:has(figure:target) .shut{display:block;position:absolute;inset:0;cursor:zoom-out;color:#fff;text-decoration:none}
+.shut i,.shut::after{position:absolute;top:14px;height:36px;line-height:36px;border-radius:18px;background:rgba(0,0,0,.55);font-style:normal}
+.shut i{left:14px;padding:0 12px;font-size:14px;font-variant-numeric:tabular-nums}
+.shut::after{content:'\\00d7';right:14px;width:36px;text-align:center;font-size:26px}
 .count{margin-top:-8px}
 .diary p{font-size:19px;line-height:28px}
 .happened ul{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
@@ -85,6 +93,7 @@ article span{display:block;margin-top:8px;font-size:14px;line-height:20px;color:
 footer{border-top:1px solid var(--line);margin-top:28px;padding:20px 20px 36px;font-size:14px;line-height:20px;color:var(--muted)}
 @media print{.bar-top{display:none}.photos{flex-wrap:wrap}}`
 
-// Marks today in the row of days, and keeps the light/dark choice where the
-// phone allows it. Holds nothing from the trip.
-export const PAGE_SCRIPT = `(function(){var d=new Date(),t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2),a=document.querySelector('nav a[data-date="'+t+'"]'),n=document.querySelector('nav');if(a){a.className='today';a.setAttribute('aria-current','date');n.scrollLeft=a.offsetLeft-n.offsetWidth/2}var f=document.getElementById('flip'),m=matchMedia('(prefers-color-scheme: dark)'),k='khiimori-page-theme';try{var s=localStorage.getItem(k);if(s)f.checked=(s==='dark')!==m.matches}catch(e){}f.addEventListener('change',function(){try{localStorage.setItem(k,f.checked!==m.matches?'dark':'light')}catch(e){}});document.addEventListener('keydown',function(e){if(e.key==='Escape')document.querySelectorAll('.zoom:checked').forEach(function(z){z.checked=false})})})()`
+// Marks today in the row of days, keeps the light/dark choice where the phone
+// allows it, and around the full-screen photos puts you back where you were,
+// with the row at the photo you got to. Holds nothing from the trip.
+export const PAGE_SCRIPT = `(function(){var d=new Date(),t=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2),a=document.querySelector('nav a[data-date="'+t+'"]'),n=document.querySelector('nav');if(a){a.className='today';a.setAttribute('aria-current','date');if(a.getBoundingClientRect().right>n.getBoundingClientRect().right)n.scrollLeft=a.offsetLeft-n.offsetWidth/2}var f=document.getElementById('flip'),m=matchMedia('(prefers-color-scheme: dark)'),k='khiimori-page-theme';try{var s=localStorage.getItem(k);if(s)f.checked=(s==='dark')!==m.matches}catch(e){}f.addEventListener('change',function(){try{localStorage.setItem(k,f.checked!==m.matches?'dark':'light')}catch(e){}});var g=null,at=0,y=null,mine=false;function shot(){var h=location.hash;return/^#p\\d+-\\d+$/.test(h)?document.getElementById(h.slice(1)):null}function moved(){var s=shot();if(s){g=s.parentNode;at=[].indexOf.call(g.children,s)}else if(g){var r=g,c=r.children[at];g=null;mine=false;if(c)r.scrollLeft+=c.getBoundingClientRect().left-r.getBoundingClientRect().left-20;if(y!==null)scrollTo(0,y);y=null}}function shut(){if(mine){mine=false;history.back()}else if(g)location.replace('#s'+g.children[at].id.slice(1))}addEventListener('hashchange',moved);moved();document.addEventListener('scroll',function(e){if(g&&e.target===g&&getComputedStyle(g).position==='fixed')at=Math.round(g.scrollLeft/g.clientWidth)},true);document.addEventListener('click',function(e){var o=e.target.closest('.open,.shut');if(!o)return;if(o.className==='open'){y=scrollY;mine=true}else{e.preventDefault();shut()}});document.addEventListener('keydown',function(e){if(!g)return;if(e.key==='Escape')shut();var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();g.scrollBy({left:d*g.clientWidth,behavior:'smooth'})}})})()`
