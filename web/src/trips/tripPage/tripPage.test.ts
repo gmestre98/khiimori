@@ -126,7 +126,7 @@ describe('trip page', () => {
     )
     expect(doc.querySelectorAll('link,script[src],img[src^="http"]')).toHaveLength(0)
     const targets = [...doc.querySelectorAll('nav a')].map((a) => a.getAttribute('href')!)
-    expect(targets).toEqual(['#d1', '#d2', '#people', '#money'])
+    expect(targets).toEqual(['#people', '#d1', '#d2', '#money'])
     targets.forEach((t) => expect(doc.querySelector(t)).not.toBeNull())
     expect(doc.querySelector('#people')?.textContent).toContain('Rosa, Pinhão')
     expect(doc.querySelector('#money')?.textContent).toContain('€100 spent, out of €200 planned.')
@@ -184,6 +184,10 @@ describe('building the file', () => {
     const srcs = [...doc.querySelectorAll('.photos img')].map((i) => i.getAttribute('src')!)
     expect(srcs).toHaveLength(3)
     srcs.forEach((s) => expect(s).toMatch(/^data:image\/png;base64,/))
+    // Each opens full screen and closes again through links that exist.
+    const links = [...doc.querySelectorAll('.photos a')].map((a) => a.getAttribute('href')!)
+    expect(links).toEqual(['#p1-0', '#s1-0', '#p1-1', '#s1-1', '#p2-0', '#s2-0'])
+    links.forEach((l) => expect(doc.querySelector(l)).not.toBeNull())
   })
 
   it('stays under the limit, trims the fullest day and says so', async () => {
