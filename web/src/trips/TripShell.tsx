@@ -9,25 +9,19 @@ import { TripExportDialog } from './TripExportDialog'
 import { WaitingToSync } from './WaitingToSync'
 import { useTripQueue } from './syncQueue'
 import { buildDayMetas, useTripDays, type DayMeta } from './tripDays'
-import { tripDayCount } from '../lib/format'
+import { localToday, tripDayCount } from '../lib/format'
 import { countryColor } from '../design/countries'
 
-// todayStr returns today's date as YYYY-MM-DD in local time.
-function todayStr(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-// clampDate returns date if it falls within [start, end], otherwise the nearest
-// boundary. Used to redirect deep links that land outside the trip's range.
-function clampDate(date: string, start: string, end: string): string {
-  if (date < start) return start
-  if (date > end) return end
-  return date
+// landingPath is where opening a trip (its bare URL) goes: today's day while the
+// trip is on, the Days list before it starts and after it ends.
+function landingPath(trip: Trip): string {
+  const today = localToday()
+  const travelling = today >= trip.start_date && today <= trip.end_date
+  return `/trips/${trip.id}/${travelling ? `days/${today}` : 'plan'}`
 }
 
 // The trip's named child routes. Anything else under /trips/:id (the bare trip
-// URL) redirects to today's day.
+// URL) redirects to landingPath.
 const NAMED_CHILDREN = [
   'backlog',
   'import',
@@ -299,7 +293,7 @@ function DayStrip({
 
 // TripShell is the authenticated wrapper for a single trip. It resolves the trip
 // (from router state if available, falling back to the trips listing), renders
-// the trip header, and redirects the bare trip URL to today's day. Child routes
+// the trip header, and redirects the bare trip URL to landingPath. Child routes
 // render via <Outlet> and receive the trip through the outlet context.
 function TripShell() {
   const { tripId, date: dateParam } = useParams<{ tripId: string; date?: string }>()
@@ -347,8 +341,7 @@ function TripShell() {
   const lastSegment = location.pathname.replace(/\/+$/, '').split('/').pop() ?? ''
   const isAtRoot = !dateParam && !NAMED_CHILDREN.includes(lastSegment)
   if (isAtRoot) {
-    const target = clampDate(todayStr(), trip.start_date, trip.end_date)
-    return <Navigate to={`/trips/${trip.id}/days/${target}`} replace state={{ trip }} />
+    return <Navigate to={landingPath(trip)} replace state={{ trip }} />
   }
 
   return (

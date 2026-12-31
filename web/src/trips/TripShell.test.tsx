@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { TripShellRoute } from './TripShell'
 import { DayView } from './DayView'
 import * as api from '../lib/api'
@@ -100,6 +100,32 @@ describe('TripShell', () => {
       expect(link).toBeTruthy()
       expect(link).toHaveTextContent(/edit/i)
     })
+  })
+})
+
+describe('Opening a trip', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it.each([
+    ['the Days list before the trip', '2026-05-31', '/trips/trip-1/plan'],
+    ["today's day on the first day", '2026-06-01', '/trips/trip-1/days/2026-06-01'],
+    ["today's day mid-trip", '2026-06-03', '/trips/trip-1/days/2026-06-03'],
+    ["today's day on the last day", '2026-06-05', '/trips/trip-1/days/2026-06-05'],
+    ['the Days list after the trip', '2026-06-06', '/trips/trip-1/plan'],
+  ])('goes to %s', async (_name, today, path) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00`) })
+    const Where = () => <p>at {useLocation().pathname}</p>
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/trips/trip-1', state: { trip: mockTrip } }]}>
+        <Routes>
+          <Route path="/trips/:tripId" element={<TripShellRoute />}>
+            <Route path="plan" element={<Where />} />
+            <Route path="days/:date" element={<Where />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(`at ${path}`)).toBeInTheDocument()
   })
 })
 
