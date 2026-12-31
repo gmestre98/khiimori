@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Day, Photo, PlanItem, Trip } from '../../lib/api'
 import * as api from '../../lib/api'
 import { buildTripPage, fileName } from './buildTripPage'
-import { loadTripPage, type TripPageData } from './tripPageData'
+import { loadAllTrips, loadTripPage, type TripPageData } from './tripPageData'
 import { dateRange, renderTripPage } from './tripPageHtml'
 
 const trip: Trip = {
@@ -57,7 +57,7 @@ const data = (over: Partial<TripPageData> = {}): TripPageData => ({
   ...over,
 })
 const render = (d: TripPageData) =>
-  renderTripPage(d, { fonts: [], photos: new Map(), images: new Set(), now: new Date() })
+  renderTripPage([d], { fonts: [], photos: new Map(), images: new Set(), now: new Date() })
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 
 afterEach(() => {
@@ -157,6 +157,59 @@ function textOf(file: Blob): Promise<string> {
   })
 }
 
+describe('all trips in one page', () => {
+  const second: TripPageData = {
+    ...data({ trip: { ...trip, id: 't2', name: 'Oslo' } }),
+    group: 'Past',
+  }
+  const first: TripPageData = { ...data(), group: 'Past' }
+
+  it('opens on a list, and every link leads to its own trip', () => {
+    const doc = parse(
+      renderTripPage([first, second], {
+        fonts: [],
+        photos: new Map(),
+        images: new Set(['cover-t2']),
+        now: new Date(),
+        all: true,
+      }),
+    )
+    const cards = [...doc.querySelectorAll('.list a')]
+    expect(cards.map((a) => a.getAttribute('href'))).toEqual(['#t1', '#t2'])
+    expect(cards[1].textContent).toContain('Oslo')
+    expect([...doc.querySelectorAll('.list h2')].map((h) => h.textContent)).toEqual(['Past'])
+    const ids = [...doc.querySelectorAll('[id]')].map((e) => e.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    doc.querySelectorAll('.trip').forEach((t, i) => {
+      const [back, ...rest] = [...t.querySelectorAll('a[href^="#"]')]
+      expect(back.getAttribute('href')).toBe(`#c${i + 1}`)
+      expect(rest).toHaveLength(2)
+      rest.forEach((a) => expect(t.querySelector(a.getAttribute('href')!)).not.toBeNull())
+    })
+  })
+
+  it('reads the trips in the app’s order, tries again, and names the one that fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 })
+    vi.spyOn(api, 'fetchJournalSettings').mockResolvedValue(api.DEFAULT_JOURNAL_SETTINGS)
+    vi.spyOn(api, 'fetchSharingData').mockResolvedValue({ members: [], invitations: [] })
+    vi.spyOn(api, 'fetchJournalEntry').mockRejectedValue(new api.JournalEntryNotFoundError())
+    vi.spyOn(api, 'listPhotos').mockResolvedValue([])
+    const fetchDay = vi.spyOn(api, 'fetchDay').mockResolvedValue(day(0))
+    const opts = { photos: true, diary: true, prices: false, people: false }
+    const trips = { current: [], upcoming: [second.trip], past: [first.trip] }
+    const load = () => loadAllTrips(trips, opts, new AbortController().signal, () => {})
+
+    fetchDay.mockRejectedValueOnce(new Error('blip'))
+    expect((await load()).map((t) => [t.trip.name, t.group])).toEqual([
+      ['Oslo', 'Upcoming'],
+      [trip.name, 'Past'],
+    ])
+    fetchDay.mockRejectedValue(new Error('API returned HTTP 500'))
+    await expect(load()).rejects.toThrow('Oslo: API returned HTTP 500')
+    vi.useRealTimers()
+  })
+})
+
 describe('building the file', () => {
   beforeEach(() => {
     vi.stubGlobal(
@@ -171,7 +224,7 @@ describe('building the file', () => {
     )
   })
   const build = (d: TripPageData, limit = Infinity) =>
-    buildTripPage(d, { quality: 'original', limit, signal: new AbortController().signal })
+    buildTripPage([d], { quality: 'original', limit, signal: new AbortController().signal })
   const withPhotos = (...ids: string[][]) =>
     data({
       days: ids.map((list, i) => ({ day: day(i), voices: [], photos: list.map((p) => photo(p)) })),
@@ -214,11 +267,28 @@ describe('building the file', () => {
     const src = async (cover_url: string) => {
       const built = await build(data({ trip: { ...trip, cover: 'gs://b/c', cover_url } }))
       const doc = parse(await textOf(built.file))
-      return [doc.querySelector('img.cover')?.getAttribute('src')?.slice(0, 23), built.failed]
+      const css = doc.querySelector('style')!.textContent!
+      return [/\.cover-1\{background-image:url\((.{23})/.exec(css)?.[1], built.failed]
     }
     expect(await src(cover)).toEqual(['data:image/jpeg;base64,', 0])
     // Never a page passed off as a picture: the drawn scene instead.
     expect(await src('/trips/t1/cover/gone')).toEqual([undefined, 1])
+  })
+
+  it('shares the size out over the days of every trip', async () => {
+    const signal = new AbortController().signal
+    const a = withPhotos(['a', 'b', 'c', 'd'])
+    const b = { ...withPhotos(['e']), trip: { ...trip, id: 't2' } }
+    b.days[0].day = day(1)
+    const make = (limit: number) =>
+      buildTripPage([a, b], { quality: 'original', limit, signal, all: true })
+    const everything = await make(Infinity)
+    expect(everything.file.name).toBe('My trips.html')
+    const built = await make(everything.file.size - 50_000)
+    expect(built).toMatchObject({ photosIn: 3, photosTotal: 5 })
+    const doc = parse(await textOf(built.file))
+    expect(doc.querySelectorAll('#t1 .photos img')).toHaveLength(2)
+    expect(doc.querySelectorAll('#t2 .photos img')).toHaveLength(1)
   })
 
   it('gets a new link when one has run out', async () => {

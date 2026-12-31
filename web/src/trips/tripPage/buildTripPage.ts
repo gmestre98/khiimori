@@ -9,13 +9,15 @@ import { fillOrder, type PhotoQuality } from './photoPlan'
 import { loadDayPhotos, type TripPageData } from './tripPageData'
 import { renderTripPage, splitAtImages, type FontFace } from './tripPageHtml'
 
-// Room for everything but the photos when announcing a size: text, typefaces,
-// cover, and each drawing left in a People note.
-const PAGE_BYTES = 1_000_000
+// Room for everything but the photos when announcing a size: typefaces, each
+// trip's text and cover, and each drawing left in a People note.
+const PAGE_BYTES = 450_000
+const TRIP_BYTES = 550_000
 const DRAWING_BYTES = 60_000
 
-export function pageBaseBytes(data: TripPageData): number {
-  return PAGE_BYTES + data.people.filter((n) => n.drawing_url).length * DRAWING_BYTES
+export function pageBaseBytes(trips: TripPageData[]): number {
+  const drawings = trips.flatMap((t) => t.people).filter((n) => n.drawing_url)
+  return PAGE_BYTES + trips.length * TRIP_BYTES + drawings.length * DRAWING_BYTES
 }
 
 // Photos downloaded and shrunk at the same time.
@@ -51,6 +53,8 @@ export interface BuildOptions {
   // The biggest the file may be, in bytes; Infinity for everything.
   limit: number
   signal: AbortSignal
+  // Every trip in one file, opening on a list of them.
+  all?: boolean
   onProgress?: (p: BuildProgress) => void
 }
 
@@ -83,27 +87,28 @@ async function loadFonts(signal: AbortSignal): Promise<FontFace[]> {
 }
 
 // buildTripPage downloads the photos and writes the page: one HTML file with
-// everything inside. Photos go in in the plan's order (see photoPlan.ts) until
+// everything inside, for one trip or for all of them. Photos go in in the plan's order (see photoPlan.ts) until
 // the next one wouldn't fit, so the limit holds for the real sizes.
-export async function buildTripPage(data: TripPageData, opts: BuildOptions): Promise<BuiltPage> {
+export async function buildTripPage(trips: TripPageData[], opts: BuildOptions): Promise<BuiltPage> {
   const { signal, limit } = opts
-  const { trip } = data
+  const days = trips.flatMap(({ trip, days }) => days.map((d) => ({ ...d, tripId: trip.id })))
   const images = new Map<string, Blob>()
   let failed = 0
 
   const fonts = await loadFonts(signal)
 
-  const coverUrl = coverSrc(trip)
-  if (coverUrl) {
+  for (const { trip } of trips) {
+    const coverUrl = coverSrc(trip)
+    if (!coverUrl) continue
     try {
       const cover = await shrinkForPhone(await fetchImage(coverUrl, signal))
-      images.set('cover', await imageToDataUri(cover))
+      images.set(`cover-${trip.id}`, await imageToDataUri(cover))
     } catch {
       signal.throwIfAborted()
       failed++ // the page draws its own scene instead
     }
   }
-  for (const note of data.people) {
+  for (const note of trips.flatMap((t) => t.people)) {
     if (!note.drawing_url) continue
     try {
       images.set(
@@ -118,7 +123,13 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
 
   // The size of the page with no photos yet, measured rather than estimated.
   const render = (kept: Map<string, Photo[]>) =>
-    renderTripPage(data, { fonts, photos: kept, images: new Set(images.keys()), now: new Date() })
+    renderTripPage(trips, {
+      fonts,
+      photos: kept,
+      images: new Set(images.keys()),
+      now: new Date(),
+      all: opts.all,
+    })
   const assemble = (html: string) =>
     new Blob(
       splitAtImages(html).map((p) =>
@@ -128,7 +139,7 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
     )
   let used = assemble(render(new Map())).size
 
-  const { picks, minimum } = fillOrder(data.days.map((d) => d.photos))
+  const { picks, minimum } = fillOrder(days.map((d) => d.photos))
   // Links only last a few minutes; a long export asks for new ones when they
   // run out, once per day at a time.
   const links = new Map<string, string>()
@@ -136,7 +147,7 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
   const refreshLinks = (day: number) => {
     let running = refreshing.get(day)
     if (!running) {
-      running = loadDayPhotos(trip.id, data.days[day].day.id, true, signal)
+      running = loadDayPhotos(days[day].tripId, days[day].day.id, true, signal)
         .then((fresh) => fresh.forEach((p) => links.set(p.id, p.storage_url)))
         .finally(() => refreshing.delete(day))
       refreshing.set(day, running)
@@ -160,11 +171,11 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
 
   let photosIn = 0
   let full = false
-  const kept = data.days.map(() => new Set<number>())
+  const kept = days.map(() => new Set<number>())
   for (let i = 0; i < picks.length && !full; i += PHOTOS_AT_ONCE) {
     const batch = picks.slice(i, i + PHOTOS_AT_ONCE)
     const encoded = await Promise.all(
-      batch.map((p) => encodePhoto(p.day, data.days[p.day].photos[p.photo])),
+      batch.map((p) => encodePhoto(p.day, days[p.day].photos[p.photo])),
     )
     for (let j = 0; j < batch.length && !full; j++) {
       const { day, photo } = batch[j]
@@ -182,7 +193,7 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
       used += size
       photosIn++
       kept[day].add(photo)
-      images.set(data.days[day].photos[photo].id, uri)
+      images.set(days[day].photos[photo].id, uri)
     }
     opts.onProgress?.({
       photos: photosIn,
@@ -192,11 +203,13 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
   signal.throwIfAborted()
 
   const keptPhotos = new Map(
-    data.days.map((d, i) => [d.day.id, d.photos.filter((_, n) => kept[i].has(n))]),
+    days.map((d, i) => [d.day.id, d.photos.filter((_, n) => kept[i].has(n))]),
   )
   const page = assemble(render(keptPhotos))
   return {
-    file: new File([page], fileName(trip.name), { type: 'text/html' }),
+    file: new File([page], fileName(opts.all ? 'My trips' : trips[0].trip.name), {
+      type: 'text/html',
+    }),
     photosIn,
     photosTotal: picks.length,
     failed,

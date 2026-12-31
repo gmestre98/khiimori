@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { ProfileValidationError, UnauthorizedError, updateProfile } from '../lib/api'
 import { Button, FormField, Input } from '../components/ui'
 import { DriveConnectionCard } from '../components/DriveConnectionCard'
-import { ExportDialog } from '../trips/ExportDialog'
+import { TripExportDialog } from '../trips/TripExportDialog'
 import { applyTheme } from '../design/theme'
 
 const THEMES = [
@@ -307,8 +307,7 @@ export function Profile() {
         <div className="profile-export-text">
           <h3 className="profile-export-title">Export all trips</h3>
           <p className="profile-export-sub">
-            Combine every trip into a single Google Doc — a section per trip, with an outline to
-            jump between them.
+            Every trip in one web page that opens without internet, or in one Google Doc.
           </p>
         </div>
         <Button variant="secondary" onClick={() => setExportOpen(true)}>
@@ -316,7 +315,7 @@ export function Profile() {
         </Button>
       </div>
 
-      {exportOpen && <ExportDialog open allTrips onClose={() => setExportOpen(false)} />}
+      {exportOpen && <TripExportDialog onClose={() => setExportOpen(false)} />}
     </section>
   )
 }

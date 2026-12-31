@@ -30,9 +30,11 @@ export interface RenderInput {
   fonts: FontFace[]
   // The photos that made it in, per day id, in the day's order.
   photos: Map<string, Photo[]>
-  // The images there are bytes for: photo ids, 'cover' and 'note-<id>'.
+  // The images there are bytes for: photo ids, 'cover-<trip id>' and 'note-<id>'.
   images: Set<string>
   now: Date
+  // Open on a list of the trips instead of straight on the first one.
+  all?: boolean
 }
 
 // esc makes text safe inside HTML, in content and in quoted attributes.
@@ -189,20 +191,28 @@ function happenedHtml(items: PlanItem[]): string {
 // Tapping a photo goes to its #p link, which turns the day's row of photos into
 // a full-screen one you swipe through, starting at that photo. Closing goes to
 // the #s link of the photo you're on, so its row is back where you are.
-function photosHtml(shown: Photo[], total: number, dayNumber: number): string {
+function photosHtml(shown: Photo[], total: number, dayNumber: number, at: string): string {
   if (total === 0) return ''
   const tiles = shown.map((p, i) => {
     const caption = p.caption?.trim()
     const name = caption || `Photo ${i + 1} of day ${dayNumber}`
     const id = `${dayNumber}-${i}`
-    return `<figure id="p${id}"><a id="s${id}" class="open" href="#p${id}" aria-label="${esc(name)}, full screen"><img src="${image(p.id)}" alt="${esc(name)}" decoding="async"></a>${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}<a class="shut" href="#s${id}" aria-label="Close"><i>${i + 1} / ${shown.length}</i></a></figure>`
+    return `<figure id="${at}p${id}"><a id="${at}s${id}" class="open" href="#${at}p${id}" aria-label="${esc(name)}, full screen"><img src="${image(p.id)}" alt="${esc(name)}" decoding="async"></a>${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}<a class="shut" href="#${at}s${id}" aria-label="Close"><i>${i + 1} / ${shown.length}</i></a></figure>`
   })
   const count =
     shown.length < total ? `<p class="count">${shown.length} of ${total} photos</p>` : ''
   return `${tiles.length ? `<div class="photos">${tiles.join('')}</div>` : ''}${count}`
 }
 
-function dayHtml(d: PageDay, meta: DayMeta, input: RenderInput, today: string, money: Money) {
+// at goes before every id of a trip, so trips can share a page.
+function dayHtml(
+  d: PageDay,
+  meta: DayMeta,
+  input: RenderInput,
+  today: string,
+  money: Money,
+  at: string,
+) {
   const n = meta.index + 1
   const past = meta.date < today
   const stays = d.day.stays
@@ -218,7 +228,7 @@ function dayHtml(d: PageDay, meta: DayMeta, input: RenderInput, today: string, m
     .join('')
   const notes = d.day.notes?.trim() ? `<p class="text">${esc(d.day.notes.trim())}</p>` : ''
   const lived =
-    photosHtml(input.photos.get(d.day.id) ?? [], d.photos.length, n) +
+    photosHtml(input.photos.get(d.day.id) ?? [], d.photos.length, n, at) +
     diary +
     happenedHtml(d.day.plan_items)
   // A day that has been leads with what it was like; a day to come with the plan.
@@ -228,10 +238,10 @@ function dayHtml(d: PageDay, meta: DayMeta, input: RenderInput, today: string, m
       notes +
       (plan && `<details><summary>See the original plan</summary>${plan}</details>`)
     : stays + notes + plan + lived
-  return `<section id="d${n}" class="day"><header style="--c:${meta.color}"><div class="date"><b>${dateOf(meta.date).getDate()}</b><span>${fmtDate(meta.date, { weekday: 'short' })}</span></div><div><h2>${esc(meta.title || `Day ${n}`)}</h2><span>Day ${n} · ${fmtDate(meta.date, { day: 'numeric', month: 'long' })}</span></div></header>${body || '<p class="empty">Nothing planned</p>'}</section>`
+  return `<section id="${at}d${n}" class="day"><header style="--c:${meta.color}"><div class="date"><b>${dateOf(meta.date).getDate()}</b><span>${fmtDate(meta.date, { weekday: 'short' })}</span></div><div><h2>${esc(meta.title || `Day ${n}`)}</h2><span>Day ${n} · ${fmtDate(meta.date, { day: 'numeric', month: 'long' })}</span></div></header>${body || '<p class="empty">Nothing planned</p>'}</section>`
 }
 
-function moneyHtml({ rollup, days }: TripPageData, money: Money): string {
+function moneyHtml({ rollup, days }: TripPageData, money: Money, at: string): string {
   if (!rollup || !money) return ''
   const planned = tripBudgetTotal(rollup, days.length)
   const spent = rollup.trip_total
@@ -255,10 +265,15 @@ function moneyHtml({ rollup, days }: TripPageData, money: Money): string {
   ]
     .filter(Boolean)
     .join(', ')
-  return `<section id="money"><h2>Budget</h2><p>${esc(sum)}.</p>${rows}</section>`
+  return `<section id="${at}money" class="extra"><h2>Budget</h2><p>${esc(sum)}.</p>${rows}</section>`
 }
 
-function peopleHtml(notes: PeopleNote[], metas: DayMeta[], images: Set<string>): string {
+function peopleHtml(
+  notes: PeopleNote[],
+  metas: DayMeta[],
+  images: Set<string>,
+  at: string,
+): string {
   if (!notes.length) return ''
   const groups = metas.map((m) => ({ m, notes: notes.filter((n) => n.day_id === m.day?.id) }))
   const cards = groups
@@ -278,34 +293,77 @@ function peopleHtml(notes: PeopleNote[], metas: DayMeta[], images: Set<string>):
     .join('')
   return (
     cards &&
-    `<section id="people"><h2>People</h2><p>Notes from people met along the way.</p>${cards}</section>`
+    `<section id="${at}people" class="extra"><h2>People</h2><p>Notes from people met along the way.</p>${cards}</section>`
   )
 }
 
-// SCENE stands in for the cover when the trip has no cover photo.
-const SCENE = `<svg class="cover" viewBox="0 0 390 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b26b"/><stop offset=".55" stop-color="#e58b52"/><stop offset="1" stop-color="#b65a3f"/></linearGradient></defs><rect width="390" height="270" fill="url(#sky)"/><circle cx="292" cy="80" r="28" fill="#ffe6bd"/><path d="M0 176L52 138 104 168 156 124 214 164 262 126 318 162 390 130V270H0Z" fill="#7a3d2c"/><path d="M0 216L68 182 138 212 214 172 292 210 390 178V270H0Z" fill="#3f1f18"/></svg>`
+// SCENE stands in for the cover of a trip without a cover photo.
+const SCENE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 270" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b26b"/><stop offset=".55" stop-color="#e58b52"/><stop offset="1" stop-color="#b65a3f"/></linearGradient></defs><rect width="390" height="270" fill="url(#sky)"/><circle cx="292" cy="80" r="28" fill="#ffe6bd"/><path d="M0 176L52 138 104 168 156 124 214 164 262 126 318 162 390 130V270H0Z" fill="#7a3d2c"/><path d="M0 216L68 182 138 212 214 172 292 210 390 178V270H0Z" fill="#3f1f18"/></svg>`
 
-export function renderTripPage(data: TripPageData, input: RenderInput): string {
+// Covers are backgrounds set by a class, so one that shows both in the list and
+// on its trip is in the file once.
+function coverStyles(trips: TripPageData[], images: Set<string>): string {
+  const photos = trips
+    .map((t, i) => [i, `cover-${t.trip.id}`] as const)
+    .filter(([, id]) => images.has(id))
+    .map(([i, id]) => `.cover-${i + 1}{background-image:url(${image(id)})}`)
+  return `.cover{background-image:url("data:image/svg+xml,${encodeURIComponent(SCENE)}")}${photos.join('')}`
+}
+
+const THEME_BUTTON = `<label for="flip" class="theme" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg></label>`
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+const whenHtml = ({ trip, days }: TripPageData) =>
+  `${dateRange(trip.start_date, trip.end_date)} · ${count(days.length, 'day')}`
+
+// tripHtml writes one trip; number is its place in the list of all trips, or 0
+// when it has the page to itself.
+function tripHtml(data: TripPageData, input: RenderInput, number: number): string {
   const { trip, days } = data
+  const at = number ? `t${number}-` : ''
   const metas = buildDayMetas(
     days.map((d) => d.day.date),
     days.map((d) => d.day),
   )
   const today = localToday()
   const money = data.rollup ? moneyIn(trip.base_currency) : null
-  const budget = moneyHtml(data, money)
-  const people = peopleHtml(data.people, metas, input.images)
+  const budget = moneyHtml(data, money, at)
+  const people = peopleHtml(data.people, metas, input.images, at)
   const strip = metas
     .map(
       (m) =>
-        `<a href="#d${m.index + 1}" data-date="${esc(m.date)}"><b>${dateOf(m.date).getDate()}</b>${fmtDate(m.date, { weekday: 'short' })}</a>`,
+        `<a href="#${at}d${m.index + 1}" data-date="${esc(m.date)}"><b>${dateOf(m.date).getDate()}</b>${fmtDate(m.date, { weekday: 'short' })}</a>`,
     )
     .join('')
   const jump = (id: string, icon: string, label: string) =>
-    `<a href="#${id}"><b aria-hidden="true">${icon}</b>${label}</a>`
-  const cover = input.images.has('cover')
-    ? `<img class="cover" src="${image('cover')}" alt="">`
-    : SCENE
+    `<a href="#${at}${id}"><b aria-hidden="true">${icon}</b>${label}</a>`
+  // Back to the list goes to this trip's place in it.
+  const back = number
+    ? `<a class="back" href="#c${number}" aria-label="All trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>`
+    : ''
+  return `<div class="trip"${number ? ` id="t${number}"` : ''}>
+<div class="cover cover-${number || 1}"></div>
+<header class="top"><h1>${esc(trip.name)}</h1>${trip.destinations.length ? `<p>${esc(trip.destinations.join(', '))}</p>` : ''}<p class="when">${whenHtml(data)}</p></header>
+<div class="bar-top">${back}<nav aria-label="Jump to">${people && jump('people', '✎', 'People')}${strip}${budget && jump('money', currencySign(trip.base_currency), 'Budget')}</nav>${THEME_BUTTON}</div>
+<main>${days.map((d, i) => dayHtml(d, metas[i], input, today, money, at)).join('\n')}
+${people}${budget}</main>
+</div>`
+}
+
+// listHtml is the front of the page with all trips.
+function listHtml(trips: TripPageData[]): string {
+  let group = ''
+  const rows = trips.map((t, i) => {
+    const heading = t.group && t.group !== group ? `<h2>${esc(t.group)}</h2>` : ''
+    group = t.group ?? ''
+    const { name, destinations } = t.trip
+    return `${heading}<a id="c${i + 1}" class="card" href="#t${i + 1}"><span class="cover cover-${i + 1}"></span><span><b>${esc(name)}</b>${destinations.length ? `<span>${esc(destinations.join(', '))}</span>` : ''}<span>${whenHtml(t)}</span></span></a>`
+  })
+  return `<div class="list"><header><div><h1>My trips</h1><p>${count(trips.length, 'trip')}</p></div>${THEME_BUTTON}</header>${rows.join('')}</div>`
+}
+
+export function renderTripPage(trips: TripPageData[], input: RenderInput): string {
   const fonts = input.fonts
     .map(
       (f) =>
@@ -327,17 +385,14 @@ export function renderTripPage(data: TripPageData, input: RenderInput): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no">
-<title>${esc(trip.name)}</title>
-<style>${fonts}${PAGE_CSS}</style>
+<title>${input.all ? 'My trips' : esc(trips[0].trip.name)}</title>
+<style>${fonts}${PAGE_CSS}${coverStyles(trips, input.images)}</style>
 </head>
 <body>
 <input type="checkbox" id="flip" aria-label="Switch between light and dark">
-<div class="page">
-${cover}
-<header class="top"><h1>${esc(trip.name)}</h1>${trip.destinations.length ? `<p>${esc(trip.destinations.join(', '))}</p>` : ''}<p class="when">${dateRange(trip.start_date, trip.end_date)} · ${days.length} ${days.length === 1 ? 'day' : 'days'}</p></header>
-<div class="bar-top"><nav aria-label="Jump to">${people && jump('people', '✎', 'People')}${strip}${budget && jump('money', currencySign(trip.base_currency), 'Budget')}</nav><label for="flip" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg></label></div>
-<main>${days.map((d, i) => dayHtml(d, metas[i], input, today, money)).join('\n')}
-${people}${budget}</main>
+<div class="page${input.all ? ' all' : ''}">
+${input.all ? listHtml(trips) : ''}
+${trips.map((t, i) => tripHtml(t, input, input.all ? i + 1 : 0)).join('\n')}
 <footer>Saved from Khiimori on ${saved}. Changes made after that aren’t in this copy.</footer>
 </div>
 <script>${PAGE_SCRIPT}</script>
