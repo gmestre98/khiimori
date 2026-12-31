@@ -197,6 +197,26 @@ describe('building the file', () => {
     expect(doc.querySelector('#d1 .count')?.textContent).toBe('2 of 4 photos')
   })
 
+  it('puts the cover in, loaded from the app with the session', async () => {
+    const jpeg = new Blob([new Uint8Array(10)], { type: 'image/jpeg' })
+    const html = new Blob(['<!doctype html>'], { type: 'text/html' })
+    const cover = '/trips/t1/cover/0123456789ab'
+    // Like Hosting: any address it doesn't know gets the app's page.
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      const known = url === api.apiUrl(cover) && init?.credentials === 'include'
+      return { ok: true, status: 200, blob: async () => (known ? jpeg : html) }
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const src = async (cover_url: string) => {
+      const built = await build(data({ trip: { ...trip, cover: 'gs://b/c', cover_url } }))
+      const doc = parse(await textOf(built.file))
+      return [doc.querySelector('img.cover')?.getAttribute('src')?.slice(0, 23), built.failed]
+    }
+    expect(await src(cover)).toEqual(['data:image/jpeg;base64,', 0])
+    // Never a page passed off as a picture: the drawn scene instead.
+    expect(await src('/trips/t1/cover/gone')).toEqual([undefined, 1])
+  })
+
   it('gets a new link when one has run out', async () => {
     vi.spyOn(api, 'listOtherEntries').mockResolvedValue([])
     vi.spyOn(api, 'listPhotos').mockResolvedValue([photo('a')])

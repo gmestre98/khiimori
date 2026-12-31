@@ -3,6 +3,7 @@ import newsreaderLatinExt from '@fontsource-variable/newsreader/files/newsreader
 import publicSansLatin from '@fontsource-variable/public-sans/files/public-sans-latin-wght-normal.woff2?url'
 import publicSansLatinExt from '@fontsource-variable/public-sans/files/public-sans-latin-ext-wght-normal.woff2?url'
 import type { Photo } from '../../lib/api'
+import { coverSrc } from '../../lib/coverPreload'
 import { fetchImage, imageToDataUri, shrinkForPhone, toDataUri } from './pageImages'
 import { fillOrder, type PhotoQuality } from './photoPlan'
 import { loadDayPhotos, type TripPageData } from './tripPageData'
@@ -41,7 +42,7 @@ export interface BuiltPage {
   file: File
   photosIn: number
   photosTotal: number
-  // Photos and drawings that should be in but couldn't be downloaded.
+  // Photos, drawings and the cover that should be in but couldn't be downloaded.
   failed: number
 }
 
@@ -92,12 +93,14 @@ export async function buildTripPage(data: TripPageData, opts: BuildOptions): Pro
 
   const fonts = await loadFonts(signal)
 
-  if (trip.cover_url) {
+  const coverUrl = coverSrc(trip)
+  if (coverUrl) {
     try {
-      const cover = await shrinkForPhone(await fetchImage(trip.cover_url, signal))
+      const cover = await shrinkForPhone(await fetchImage(coverUrl, signal))
       images.set('cover', await imageToDataUri(cover))
     } catch {
-      signal.throwIfAborted() // no cover photo: the page draws its own scene
+      signal.throwIfAborted()
+      failed++ // the page draws its own scene instead
     }
   }
   for (const note of data.people) {
